@@ -1,7 +1,7 @@
 [project]
 name = "comfyui_multi_audio_mixer"
-description = "A DAW-style 8-channel + Master audio mixer node with real-time Web Audio preview."
-version = "1.0.3"
+description = "8-ch audio mixer with live preview."
+version = "1.0.4"
 license = { text = "MIT" }
 dependencies = []
 
