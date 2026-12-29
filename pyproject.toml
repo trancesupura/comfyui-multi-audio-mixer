@@ -1,7 +1,7 @@
 [project]
 name = "comfyui_multi_audio_mixer"
-description = "A DAW-console-style 8-channel + Master audio mixer custom node for ComfyUI with vertical LED peak meters, metallic faders, mute/solo controls, mix/mix_loop/concat modes, and real-time Web Audio auditioning."
-version = "1.0.2"
+description = "A DAW-style 8-channel + Master audio mixer node with real-time Web Audio preview."
+version = "1.0.3"
 license = { text = "MIT" }
 dependencies = []
 
