@@ -7,6 +7,8 @@
 <a id="english"></a>
 ## English
 
+<img width="1696" height="1326" alt="スクリーンショット 2026-12-29 16 27" src="https://github.com/user-attachments/assets/5cb44b4e-6c65-48f4-9d96-8130f260199b" />
+
 A DAW-console-style **8-channel + Master audio mixer** custom node for ComfyUI with vertical LED peak meters, metallic faders, mute/solo controls, and real-time browser auditioning powered by the Web Audio API.
 
 <!-- Uncomment and replace with your own screenshot -->
@@ -116,6 +118,8 @@ MIT License
 
 <a id="日本語"></a>
 ## 日本語
+
+<img width="1696" height="1326" alt="スクリーンショット 2026-12-29 16 27" src="https://github.com/user-attachments/assets/75f490cd-7021-460c-bbc5-5655582429ca" />
 
 ComfyUI 用の DAW コンソール風 **8チャンネル＋マスター オーディオミキサー** カスタムノードです。縦型 LED ピークメーター、メタリックフェーダー、`M`（ミュート）／`S`（ソロ）、さらに Web Audio API によるブラウザ上でのリアルタイム試聴・ライブピークメーターを備えています。
 
