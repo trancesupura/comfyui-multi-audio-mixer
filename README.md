@@ -5,9 +5,6 @@
 ---
 
 <a id="english"></a>
-
-<img width="1696" height="1326" alt="スクリーンショット 2026-12-29 16 27" src="https://github.com/user-attachments/assets/20defeaf-a5a5-4e64-b43c-b46b3c45b751" />
-
 ## English
 
 A DAW-console-style **8-channel + Master audio mixer** custom node for ComfyUI with vertical LED peak meters, metallic faders, mute/solo controls, and real-time browser auditioning powered by the Web Audio API.
@@ -35,18 +32,26 @@ A DAW-console-style **8-channel + Master audio mixer** custom node for ComfyUI w
 
 ### Installation
 
-#### Option 1: Git Clone (Manual)
+No extra Python packages beyond standard ComfyUI dependencies (`torch`, `torchaudio`, `numpy`) are required.
+
+#### Option 1: ComfyUI Manager / Custom Nodes Manager (Recommended)
+
+1. Open ComfyUI and navigate to **Manager** → **Custom Nodes Manager**.
+2. Search for **`Multi Audio Mixer (8-Slot)`** (you can also search by package ID **`comfyui_multi_audio_mixer`** or publisher **`trance-supura`**).
+3. Click **Install** on **Multi Audio Mixer (8-Slot)** (`trance-supura`) and wait for installation to complete.
+4. **Restart ComfyUI** and reload your browser tab.
+
+> **Tip:** If it does not appear in search results yet, refresh the node list in ComfyUI Manager and search again. You can also install it via **Install via Git URL** (if available in your Manager version) using:
+> `https://github.com/trancesupura/comfyui-multi-audio-mixer.git`
+
+#### Option 2: Git Clone (Manual)
 
 ```bash
 cd ComfyUI/custom_nodes
-git clone https://github.com/trance-supura/comfyui_multi_audio_mixer.git
+git clone https://github.com/trancesupura/comfyui-multi-audio-mixer.git
 ```
 
-Restart ComfyUI after installation. No extra Python packages beyond standard ComfyUI dependencies (`torch`, `torchaudio`, `numpy`) are required.
-
-#### Option 2: ComfyUI Manager / Comfy Registry
-
-Search for **Multi Audio Mixer (8-Slot)** (`comfyui_multi_audio_mixer`) in ComfyUI Manager and install it, then restart ComfyUI.
+Restart ComfyUI after installation.
 
 ### Quick Workflow
 
@@ -110,9 +115,6 @@ MIT License
 ---
 
 <a id="日本語"></a>
-
-<img width="1696" height="1326" alt="スクリーンショット 2026-12-29 16 27" src="https://github.com/user-attachments/assets/e1b68154-ed73-4cb1-972c-54139dfc5e41" />
-
 ## 日本語
 
 ComfyUI 用の DAW コンソール風 **8チャンネル＋マスター オーディオミキサー** カスタムノードです。縦型 LED ピークメーター、メタリックフェーダー、`M`（ミュート）／`S`（ソロ）、さらに Web Audio API によるブラウザ上でのリアルタイム試聴・ライブピークメーターを備えています。
@@ -137,18 +139,26 @@ ComfyUI 用の DAW コンソール風 **8チャンネル＋マスター オー�
 
 ### インストール方法
 
-#### 手動インストール（Git Clone）
+追加の外部ライブラリは不要です（ComfyUI 標準の `torch` / `torchaudio` / `numpy` のみで動作します）。
+
+#### 方法 1：ComfyUI Manager（カスタムノードマネージャー）からインストール（推奨）
+
+1. ComfyUI を開き、メニューから **Manager** → **Custom Nodes Manager** を開きます。
+2. 検索欄に **`Multi Audio Mixer (8-Slot)`** と入力します（パッケージ ID の **`comfyui_multi_audio_mixer`** やパブリッシャー名の **`trance-supura`** でも検索できます）。
+3. 表示された **Multi Audio Mixer (8-Slot)**（作成者：`trance-supura`）の **Install** をクリックし、完了まで待ちます。
+4. **ComfyUI を再起動**し、ブラウザのタブを再読み込みします。
+
+> **補足：** 検索結果に出てこない場合は、ComfyUI Manager でノード一覧を更新してから再度検索してください。また、お使いの Manager バージョンに **Install via Git URL** がある場合は、以下の URL を入力して導入することもできます：
+> `https://github.com/trancesupura/comfyui-multi-audio-mixer.git`
+
+#### 方法 2：手動インストール（Git Clone）
 
 ```bash
 cd ComfyUI/custom_nodes
-git clone https://github.com/trance-supura/comfyui_multi_audio_mixer.git
+git clone https://github.com/trancesupura/comfyui-multi-audio-mixer.git
 ```
 
-配置後、ComfyUI を再起動してください。追加の外部ライブラリは不要です（ComfyUI 標準の `torch` / `torchaudio` / `numpy` のみで動作します）。
-
-#### ComfyUI Manager / Comfy Registry
-
-ComfyUI Manager で **Multi Audio Mixer (8-Slot)**（`comfyui_multi_audio_mixer`）を検索してインストールし、ComfyUI を再起動してください。
+配置後、ComfyUI を再起動してください。
 
 ### 基本的な使い方
 
