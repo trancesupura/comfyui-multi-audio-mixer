@@ -8,6 +8,8 @@
 
 ## English
 
+<img width="1696" height="1326" alt="スクリーンショット 2026-12-29 16 27" src="https://github.com/user-attachments/assets/cf84e92f-a709-4220-8702-18e4b80820e3" />
+
 A DAW-style **8-channel + Master audio mixer** custom node for ComfyUI. Mix up to 8 audio tracks with visual peak meters, faders, mute/solo buttons, and **real-time browser preview** right inside the node.
 
 <!-- Uncomment and replace with your own screenshot --> <!-- ![Multi Audio Mixer (8-Slot) UI](assets/screenshot.png) -->
@@ -114,6 +116,8 @@ MIT License
 <a id="日本語"></a>
 
 ## 日本語
+
+<img width="1696" height="1326" alt="スクリーンショット 2026-12-29 16 27" src="https://github.com/user-attachments/assets/576ecb35-37d5-4fe2-a175-6f5e850ffb5b" />
 
 ComfyUI で使える、DAW コンソール風の **8チャンネル＋マスター オーディオミキサー** ノードです。見やすいピークメーター、フェーダー、ミュート／ソロボタンに加え、ノード内で**リアルタイム試聴しながら音量調整**ができます。
 
