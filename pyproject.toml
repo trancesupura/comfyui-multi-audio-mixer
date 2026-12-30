@@ -1,7 +1,7 @@
 [project]
 name = "comfyui_multi_audio_mixer"
 description = "8-ch audio mixer with live preview."
-version = "1.0.4"
+version = "1.1.0"
 license = { text = "MIT" }
 dependencies = []
 
