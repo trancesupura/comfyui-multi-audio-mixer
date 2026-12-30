@@ -13,6 +13,6 @@ Documentation = "https://github.com/trancesupura/comfyui-multi-audio-mixer#readm
 
 [tool.comfy]
 PublisherId = "trance-supura"
-DisplayName = "Multi Audio Mixer (8-Slot)"
+DisplayName = "ComfyUI Multi Audio Mixer (8-Slot)"
 Icon = "https://raw.githubusercontent.com/trancesupura/comfyui-multi-audio-mixer/main/icon.png"
 includes = []
