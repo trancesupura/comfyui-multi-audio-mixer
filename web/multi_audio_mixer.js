@@ -7,15 +7,55 @@ const METER_MIN_DB = -60.0;
 const METER_MAX_DB = 6.0;
 const NORMALIZE_CEILING = Math.pow(10, -0.1 / 20);
 const SHAPER_RANGE = 8.0; // WaveShaperNode で +18 dB までクリップ/tanh を再現
-const STYLE_ID = "multi-audio-mixer-8-console-styles-v7";
+const STYLE_ID = "multi-audio-mixer-8-console-styles-v13";
+const PREV_STYLE_IDS = [
+    "multi-audio-mixer-8-console-styles-v7",
+    "multi-audio-mixer-8-console-styles-v8",
+    "multi-audio-mixer-8-console-styles-v9",
+    "multi-audio-mixer-8-console-styles-v10",
+    "multi-audio-mixer-8-console-styles-v11",
+    "multi-audio-mixer-8-console-styles-v12",
+];
+const MAX_PEAK_SCAN_FRAMES = 16000000; // 約5.5分@48kHzまでは全サンプル走査、それ以上は粗探索+詳細走査
 const MIN_NODE_WIDTH = 740;
 const WIDGETS_START_Y = 28; // audio_1 / audio 出力ピン行 (y=0..20) を完全に空ける
-const DEFAULT_WIDGET_HEIGHT = 505;
-const MIN_NODE_HEIGHT_FALLBACK = 545;
+const DEFAULT_WIDGET_HEIGHT = 623;
+const MIN_NODE_HEIGHT_FALLBACK = 663;
+
+// Master 波形表示レイアウト & comfyui-audio-daw-view 準拠カラーパレット
+const WAVE_PANEL_HEIGHT = 112;
+const WAVE_RULER_H = 17;
+const WAVE_PAD_LEFT = 28;
+const WAVE_PAD_RIGHT = 6;
+const WAVE_PAD_BOTTOM = 4;
+const WAVE_COLORS = {
+    canvasBg: "rgb(19, 21, 29)",
+    trackBg: "rgb(16, 18, 24)",
+    grid: "rgb(36, 39, 53)",
+    centerLine: "rgb(55, 60, 78)",
+    waveFill: "rgb(110, 104, 229)",
+    waveStroke: "rgb(140, 133, 255)",
+    clipMark: "rgb(239, 68, 68)",
+    textMuted: "rgb(130, 135, 150)",
+    textTitle: "rgb(180, 190, 220)",
+    segLine: "rgba(147, 197, 253, 0.45)",
+    segLabel: "rgba(147, 197, 253, 0.85)",
+    playedTint: "rgba(96, 165, 250, 0.08)",
+    playhead: "#f8fafc",
+    playheadGlow: "rgba(96, 165, 250, 0.85)",
+    hoverLine: "rgba(226, 232, 240, 0.35)",
+    peakMarker: "#f59e0b",
+    peakMarkerClip: "#ef4444",
+};
 
 const FADER_TICKS = [6, 0, -5, -10, -15, -20, -30, -40, -50, -60];
+const RULER_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
 
 function injectStyles() {
+    for (const prevId of PREV_STYLE_IDS) {
+        const oldStyle = document.getElementById(prevId);
+        if (oldStyle) oldStyle.remove();
+    }
     if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement("style");
     style.id = STYLE_ID;
@@ -158,9 +198,10 @@ function injectStyles() {
         .mam8-transport {
             display: flex;
             align-items: center;
-            gap: 5px;
+            justify-content: center;
+            gap: 6px;
             flex: 1;
-            min-width: 180px;
+            min-width: 0;
         }
         .mam8-tbtn {
             width: 24px;
@@ -197,39 +238,91 @@ function injectStyles() {
             background: #2563eb;
             border-color: #93c5fd;
         }
-        .mam8-seek {
-            -webkit-appearance: none;
-            appearance: none;
-            flex: 1;
-            min-width: 60px;
-            height: 5px;
-            border-radius: 999px;
-            background: #2c3442;
-            outline: none;
-            cursor: pointer;
-            margin: 0;
+        .mam8-tbtn-peak {
+            width: auto;
+            padding: 0 7px;
+            gap: 3px;
+            font-size: 9.5px;
+            font-weight: 700;
+            letter-spacing: 0.02em;
+            color: #fcd34d;
+            border-color: #6b5323;
+            background: #262219;
+            white-space: nowrap;
         }
-        .mam8-seek::-webkit-slider-thumb {
-            -webkit-appearance: none;
-            appearance: none;
-            width: 11px;
-            height: 11px;
-            border-radius: 50%;
-            background: #60a5fa;
-            border: 1px solid #dbeafe;
-            cursor: pointer;
+        .mam8-tbtn-peak:hover:not(:disabled) {
+            background: #3a311e;
+            border-color: #f59e0b;
+            color: #fef3c7;
         }
-        .mam8-seek:disabled {
-            opacity: 0.4;
-            cursor: not-allowed;
+        .mam8-tbtn-peak.is-flash {
+            background: #b45309;
+            border-color: #fbbf24;
+            color: #ffffff;
+        }
+        .mam8-tbtn-peak.is-clip {
+            color: #fca5a5;
+            border-color: #7f1d1d;
+            background: #2c191b;
+        }
+        .mam8-tbtn-peak.is-clip:hover:not(:disabled) {
+            background: #452024;
+            border-color: #ef4444;
+            color: #fee2e2;
+        }
+        .mam8-tbtn-peak.is-clip.is-flash {
+            background: #b91c1c;
+            border-color: #f87171;
+            color: #ffffff;
         }
         .mam8-time {
-            font-size: 10px;
+            font-size: 10.5px;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
             font-variant-numeric: tabular-nums;
             color: #cbd5e1;
             white-space: nowrap;
             flex-shrink: 0;
+            padding: 0 2px;
+        }
+
+        /* Master DAW Waveform Timeline (integrated seek bar) */
+        .mam8-wave-wrap {
+            position: relative;
+            width: 100%;
+            height: ${WAVE_PANEL_HEIGHT}px;
+            background: ${WAVE_COLORS.canvasBg};
+            border: 1px solid #2b3344;
+            border-radius: 6px;
+            overflow: hidden;
+            flex-shrink: 0;
+            cursor: default;
+            touch-action: none;
+        }
+        .mam8-wave-wrap.is-playable {
+            cursor: pointer;
+        }
+        .mam8-wave-wrap.is-seeking {
+            cursor: grabbing;
+        }
+        .mam8-wave-canvas {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+            pointer-events: none;
+        }
+        .mam8-wave-empty {
+            position: absolute;
+            inset: ${WAVE_RULER_H}px 0 ${WAVE_PAD_BOTTOM}px ${WAVE_PAD_LEFT}px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 10px;
+            color: ${WAVE_COLORS.textMuted};
+            pointer-events: none;
+            text-align: center;
+            padding: 0 12px;
         }
         .mam8-btn {
             background: #232934;
@@ -472,6 +565,21 @@ function injectStyles() {
         .mam8-fader-wrap:hover .mam8-fader-thumb {
             filter: brightness(1.07);
         }
+        .mam8-fader-wrap:focus {
+            outline: 1px solid #60a5fa;
+            outline-offset: 2px;
+            border-radius: 3px;
+            background: rgba(96, 165, 250, 0.08);
+        }
+        .mam8-fader-wrap:focus .mam8-fader-thumb {
+            filter: brightness(1.12);
+            box-shadow:
+                inset 1px 0 0 rgba(255, 255, 255, 0.5),
+                inset -1px 0 0 rgba(255, 255, 255, 0.4),
+                inset 0 1px 0 rgba(255, 255, 255, 0.85),
+                0 0 0 1px #60a5fa,
+                0 2px 6px rgba(0, 0, 0, 0.82);
+        }
         .mam8-fader-scale {
             position: absolute;
             left: 18px;
@@ -517,6 +625,14 @@ function injectStyles() {
             color: #d1d5db;
             white-space: nowrap;
             line-height: 1.1;
+            cursor: pointer;
+            padding: 1px 4px;
+            border-radius: 3px;
+            transition: background 0.12s ease, color 0.12s ease;
+        }
+        .mam8-gain-val:hover {
+            color: #ffffff;
+            background: rgba(96, 165, 250, 0.16);
         }
         .mam8-btn-row {
             display: flex;
@@ -647,6 +763,48 @@ function formatTime(sec) {
     return `${mm}:${ss}`;
 }
 
+function formatRulerTick(sec, step) {
+    if (sec >= 60 || step >= 60) {
+        const m = Math.floor(sec / 60);
+        const s = Math.round(sec - m * 60);
+        if (s === 60) return `${m + 1}:00`;
+        return `${m}:${String(s).padStart(2, "0")}`;
+    }
+    if (step < 1) return `${sec.toFixed(1)}s`;
+    return `${Math.round(sec)}s`;
+}
+
+function pickRulerStep(duration, plotWidth) {
+    if (duration <= 0 || plotWidth <= 0) return 1;
+    const targetTicks = Math.max(3, Math.floor(plotWidth / 76));
+    const ideal = duration / targetTicks;
+    for (const s of RULER_STEPS) {
+        if (s >= ideal) return s;
+    }
+    return RULER_STEPS[RULER_STEPS.length - 1];
+}
+
+function applyLimiterSample(val, limiterMode, normScale = 1.0) {
+    if (limiterMode === "hard_clip") return Math.max(-1.0, Math.min(1.0, val));
+    if (limiterMode === "soft_clip") return Math.tanh(val);
+    if (limiterMode === "normalize") return val * normScale;
+    return val;
+}
+
+function getWaveLanes(totalHeight, laneCount) {
+    const areaTop = WAVE_RULER_H;
+    const areaH = Math.max(24, totalHeight - WAVE_RULER_H - WAVE_PAD_BOTTOM);
+    if (laneCount === 2) {
+        const gap = 4;
+        const laneH = Math.max(12, Math.floor((areaH - gap) / 2));
+        return [
+            { top: areaTop, height: laneH, label: "MASTER · Ch 1 (L)" },
+            { top: areaTop + laneH + gap, height: areaH - laneH - gap, label: "MASTER · Ch 2 (R)" },
+        ];
+    }
+    return [{ top: areaTop, height: areaH, label: "MASTER (Mono)" }];
+}
+
 function linearToMeterPercent(lin) {
     const db = linearToDb(lin);
     if (db === null) return 0;
@@ -738,10 +896,17 @@ function readAnalyserPeak(analyser, floatBuf, byteBuf) {
     return Number.isFinite(peak) ? peak : 0.0;
 }
 
-function createVerticalFader(initialDb, onChange) {
+function createVerticalFader(initialDb, onChange, onCommit = null, ariaLabel = "Gain") {
     const wrap = document.createElement("div");
     wrap.className = "mam8-fader-wrap";
-    wrap.title = "ドラッグで音量調整 / ダブルクリックで 0.0 dB にリセット";
+    wrap.tabIndex = 0;
+    wrap.setAttribute("role", "slider");
+    wrap.setAttribute("aria-label", ariaLabel);
+    wrap.setAttribute("aria-orientation", "vertical");
+    wrap.setAttribute("aria-valuemin", String(MIN_GAIN_DB));
+    wrap.setAttribute("aria-valuemax", String(MAX_GAIN_DB));
+    wrap.title =
+        "ドラッグまたは ↑/↓ で調整（±0.1 dB / Shiftで ±1.0 dB） / ダブルクリックで 0.0 dB にリセット";
 
     const slot = document.createElement("div");
     slot.className = "mam8-fader-slot";
@@ -761,10 +926,20 @@ function createVerticalFader(initialDb, onChange) {
 
     wrap.append(slot, thumb, scale);
 
+    let currentDb = clampGainDb(initialDb);
+
     function setVisual(db) {
-        const pct = gainDbToTopPercent(db);
+        currentDb = clampGainDb(db);
+        const pct = gainDbToTopPercent(currentDb);
         thumb.style.top = `calc(12px + (100% - 24px) * ${(pct / 100).toFixed(4)})`;
+        wrap.setAttribute("aria-valuenow", String(currentDb));
+        wrap.setAttribute("aria-valuetext", formatGain(currentDb));
     }
+
+    let dragging = false;
+    let dragOffsetY = 0;
+    let dragChanged = false;
+    let keyDirty = false;
 
     function updateFromClientY(clientY) {
         const rect = slot.getBoundingClientRect();
@@ -772,31 +947,48 @@ function createVerticalFader(initialDb, onChange) {
         const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
         const db = MAX_GAIN_DB - ratio * (MAX_GAIN_DB - MIN_GAIN_DB);
         const clamped = clampGainDb(db);
-        setVisual(clamped);
-        onChange(clamped);
+        if (clamped !== currentDb) {
+            setVisual(clamped);
+            dragChanged = true;
+            onChange(clamped);
+        }
     }
 
-    let dragging = false;
     wrap.addEventListener("pointerdown", (e) => {
         if (e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
+        wrap.focus({ preventScroll: true });
         dragging = true;
+        dragChanged = false;
         wrap.setPointerCapture?.(e.pointerId);
-        updateFromClientY(e.clientY);
+
+        const thumbRect = thumb.getBoundingClientRect();
+        if (e.clientY >= thumbRect.top && e.clientY <= thumbRect.bottom) {
+            // つまみ自体をクリックしたときは値を跳ねさせず、フォーカスのみ／相対ドラッグ開始にする
+            dragOffsetY = e.clientY - (thumbRect.top + thumbRect.height / 2);
+        } else {
+            dragOffsetY = 0;
+            updateFromClientY(e.clientY);
+        }
     });
     wrap.addEventListener("pointermove", (e) => {
         if (!dragging) return;
         e.preventDefault();
         e.stopPropagation();
-        updateFromClientY(e.clientY);
+        updateFromClientY(e.clientY - dragOffsetY);
     });
     const endDrag = (e) => {
         if (!dragging) return;
         dragging = false;
+        dragOffsetY = 0;
         try {
             wrap.releasePointerCapture?.(e.pointerId);
         } catch {}
+        if (dragChanged) {
+            dragChanged = false;
+            onCommit?.();
+        }
     };
     wrap.addEventListener("pointerup", endDrag);
     wrap.addEventListener("pointercancel", endDrag);
@@ -804,12 +996,63 @@ function createVerticalFader(initialDb, onChange) {
     wrap.addEventListener("dblclick", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        setVisual(0.0);
-        onChange(0.0);
+        wrap.focus({ preventScroll: true });
+        if (currentDb !== 0.0) {
+            setVisual(0.0);
+            onChange(0.0);
+            onCommit?.();
+        }
+    });
+    wrap.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const step = e.shiftKey ? 1.0 : 0.1;
+            const dir = e.key === "ArrowUp" ? 1 : -1;
+            const nextDb = clampGainDb(currentDb + dir * step);
+            if (nextDb !== currentDb) {
+                setVisual(nextDb);
+                keyDirty = true;
+                onChange(nextDb);
+            }
+            return;
+        }
+        if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            wrap.blur();
+        }
+    });
+    wrap.addEventListener("keyup", (e) => {
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.stopPropagation();
+            if (keyDirty) {
+                keyDirty = false;
+                onCommit?.();
+            }
+        }
+    });
+    wrap.addEventListener("blur", () => {
+        if (keyDirty) {
+            keyDirty = false;
+            onCommit?.();
+        }
     });
 
     setVisual(initialDb);
     return { wrap, setVisual };
+}
+
+function bindGainLabelFocus(labelEl, fader) {
+    labelEl.title = "クリックでフェーダーにフォーカス（↑/↓で ±0.1 dB / Shift+↑/↓で ±1.0 dB）";
+    labelEl.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        fader.wrap.focus({ preventScroll: true });
+    });
+    labelEl.addEventListener("mousedown", (e) => e.stopPropagation());
 }
 
 function createSelectField(labelText, options, initialValue, onChange, titleText = "") {
@@ -910,6 +1153,9 @@ function setupMixerPanel(node) {
     // Web Audio 再生エンジン状態
     let audioCtx = null;
     const bufferCache = new Map();
+    let loadGeneration = 0;
+    let activeLoadPromise = null;
+    let activeLoadGen = -1;
     let isPlaying = false;
     let isLoadingAudio = false;
     let playOffset = 0.0;
@@ -918,11 +1164,30 @@ function setupMixerPanel(node) {
     let activeSources = [];
     let liveChGains = Array(MAX_SLOTS).fill(null);
     let liveChAnalysers = Array(MAX_SLOTS).fill(null);
+    let liveMasterSum = null;
     let liveMasterGain = null;
     let liveShaperPreGain = null;
     let liveWaveShaper = null;
     let liveMasterAnalyser = null;
     let rafId = null;
+
+    // Waveform レンダリング状態
+    let waveWidth = 0;
+    let waveHeight = WAVE_PANEL_HEIGHT;
+    let waveDpr = 1;
+    let waveRafId = null;
+    let wavePendingExact = false;
+    let waveSettleTimer = null;
+    let waveHoverRatio = null;
+    let waveSeekDragging = false;
+    let waveLastPlayheadSec = 0.0;
+    let waveLoadFailed = false;
+    let waveResizeObserver = null;
+    let cachedMaxPeak = null;
+    let peakSearchInFlight = false;
+    let peakFlashTimer = null;
+    let peakToastUntil = 0;
+    let peakToastTimer = null;
 
     const analyserFloatBuf = new Float32Array(2048);
     const analyserByteBuf = new Uint8Array(2048);
@@ -969,6 +1234,7 @@ function setupMixerPanel(node) {
                 playOffset = 0.0;
                 syncUI();
             }
+            scheduleWaveformRender(true);
         },
         "mix: 短いトラックの後ろを無音埋め / mix_loop: 短いトラックを最長トラックの長さまでリピート / concat: 順番に連結"
     );
@@ -990,7 +1256,10 @@ function setupMixerPanel(node) {
         (val) => {
             if (chModeWidget) chModeWidget.value = val;
             node.setDirtyCanvas(true, true);
-        }
+            applyLiveAudioParams();
+            scheduleWaveformRender(true);
+        },
+        "実際の出力・波形表示・試聴のチャンネル構成（auto: 入力にステレオがあれば2ch / stereo: 2ch / mono: 1chモノラル合算）。出力ピンへの反映は再実行が必要です"
     );
 
     const limiterField = createSelectField(
@@ -1002,6 +1271,7 @@ function setupMixerPanel(node) {
             node.setDirtyCanvas(true, true);
             applyLiveAudioParams();
             syncUI();
+            scheduleWaveformRender(true);
         }
     );
 
@@ -1069,21 +1339,20 @@ function setupMixerPanel(node) {
         updateTransportUI();
     });
 
-    const seekSlider = document.createElement("input");
-    seekSlider.type = "range";
-    seekSlider.className = "mam8-seek";
-    seekSlider.min = "0";
-    seekSlider.max = "1";
-    seekSlider.step = "0.01";
-    seekSlider.value = "0";
-    seekSlider.disabled = true;
-    stopNodeDrag(seekSlider);
+    const peakBtn = document.createElement("button");
+    peakBtn.className = "mam8-tbtn mam8-tbtn-peak";
+    peakBtn.type = "button";
+    peakBtn.title = "Master の最大PEAK位置へシーク";
+    peakBtn.disabled = true;
+    peakBtn.innerHTML =
+        '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 18 8 10 12 15 16 5 22 18"></polyline></svg><span>Peak</span>';
+    stopNodeDrag(peakBtn);
 
     const timeText = document.createElement("span");
     timeText.className = "mam8-time";
     timeText.textContent = "00:00.0 / 00:00.0";
 
-    transport.append(playBtn, stopBtn, loopBtn, seekSlider, timeText);
+    transport.append(playBtn, stopBtn, loopBtn, peakBtn, timeText);
 
     const resetBtn = document.createElement("button");
     resetBtn.className = "mam8-btn";
@@ -1097,10 +1366,32 @@ function setupMixerPanel(node) {
         saveState();
         syncUI();
         applyLiveAudioParams();
+        scheduleWaveformRender(true);
     });
 
     topbar.append(titleWrap, transport, resetBtn);
     root.appendChild(topbar);
+
+    // Master DAW Waveform Timeline Panel (placed directly above the 8-track console)
+    const waveWrap = document.createElement("div");
+    waveWrap.className = "mam8-wave-wrap";
+    waveWrap.title = "クリック／ドラッグで再生位置をシーク";
+
+    const waveBaseCanvas = document.createElement("canvas");
+    waveBaseCanvas.className = "mam8-wave-canvas";
+
+    const waveOverlayCanvas = document.createElement("canvas");
+    waveOverlayCanvas.className = "mam8-wave-canvas";
+
+    const waveEmptyEl = document.createElement("div");
+    waveEmptyEl.className = "mam8-wave-empty";
+    waveEmptyEl.textContent = "ワークフローを実行すると Master 波形を表示します（クリック／ドラッグでシーク）";
+
+    waveWrap.append(waveBaseCanvas, waveOverlayCanvas, waveEmptyEl);
+    root.appendChild(waveWrap);
+
+    const waveBaseCtx = waveBaseCanvas.getContext("2d");
+    const waveOverlayCtx = waveOverlayCanvas.getContext("2d");
 
     // Console Grid (CH1..CH8 | Divider | MASTER)
     const consoleGrid = document.createElement("div");
@@ -1142,20 +1433,31 @@ function setupMixerPanel(node) {
         const bay = document.createElement("div");
         bay.className = "mam8-bay";
         const meterEls = createMeterElements();
-        const fader = createVerticalFader(state.channels[i].gain_db, (newDb) => {
-            state.channels[i].gain_db = newDb;
-            saveState();
-            syncGainLabels();
-            applyLiveAudioParams();
-            if (!isPlaying) {
-                updateStaticMeters();
-            }
-        });
+        const fader = createVerticalFader(
+            state.channels[i].gain_db,
+            (newDb) => {
+                state.channels[i].gain_db = newDb;
+                saveState();
+                syncGainLabels();
+                applyLiveAudioParams();
+                if (!isPlaying) {
+                    updateStaticMeters();
+                    syncPeakButtonUI();
+                } else {
+                    const { isEst } = computeEstimatedMasterPeak();
+                    estBadge.style.display = isEst ? "inline-block" : "none";
+                }
+                scheduleWaveformRender(false);
+            },
+            () => scheduleWaveformRender(true),
+            `CH ${i + 1} Gain`
+        );
         bay.append(meterEls.vmeter, fader.wrap);
 
         const gainVal = document.createElement("div");
         gainVal.className = "mam8-gain-val";
         gainVal.textContent = "0.0 dB";
+        bindGainLabelFocus(gainVal, fader);
 
         const btnRow = document.createElement("div");
         btnRow.className = "mam8-btn-row";
@@ -1171,6 +1473,7 @@ function setupMixerPanel(node) {
             saveState();
             syncUI();
             applyLiveAudioParams();
+            scheduleWaveformRender(true);
         });
 
         const soloBtn = document.createElement("button");
@@ -1184,6 +1487,7 @@ function setupMixerPanel(node) {
             saveState();
             syncUI();
             applyLiveAudioParams();
+            scheduleWaveformRender(true);
         });
 
         btnRow.append(muteBtn, soloBtn);
@@ -1223,20 +1527,28 @@ function setupMixerPanel(node) {
     const masterBay = document.createElement("div");
     masterBay.className = "mam8-bay";
     const masterMeterEls = createMeterElements();
-    const masterFader = createVerticalFader(state.master_gain_db, (newDb) => {
-        state.master_gain_db = newDb;
-        saveState();
-        syncGainLabels();
-        applyLiveAudioParams();
-        if (!isPlaying) {
-            updateStaticMeters();
-        }
-    });
+    const masterFader = createVerticalFader(
+        state.master_gain_db,
+        (newDb) => {
+            state.master_gain_db = newDb;
+            saveState();
+            syncGainLabels();
+            applyLiveAudioParams();
+            if (!isPlaying) {
+                updateMasterStaticMeter();
+                syncPeakButtonUI();
+            }
+            scheduleWaveformRender(false);
+        },
+        () => scheduleWaveformRender(true),
+        "MASTER Gain"
+    );
     masterBay.append(masterMeterEls.vmeter, masterFader.wrap);
 
     const masterGainVal = document.createElement("div");
     masterGainVal.className = "mam8-gain-val";
     masterGainVal.textContent = "0.0 dB";
+    bindGainLabelFocus(masterGainVal, masterFader);
 
     const masterBtnRow = document.createElement("div");
     masterBtnRow.className = "mam8-btn-row";
@@ -1251,6 +1563,7 @@ function setupMixerPanel(node) {
         saveState();
         syncUI();
         applyLiveAudioParams();
+        scheduleWaveformRender(true);
     });
     masterBtnRow.appendChild(masterMuteBtn);
 
@@ -1333,6 +1646,7 @@ function setupMixerPanel(node) {
             node.setSize([nextW, nextH]);
             node.setDirtyCanvas(true, true);
         }
+        syncWaveformCanvasSize();
     }
 
     function scheduleFitNodeSize(shrinkToFit = false) {
@@ -1389,6 +1703,37 @@ function setupMixerPanel(node) {
         return lastChannelPeaks.some((p) => p && p.connected && p.preview_file);
     }
 
+    function hasLoadedPreviewBuffer() {
+        for (let i = 0; i < MAX_SLOTS; i++) {
+            const p = lastChannelPeaks[i];
+            if (!p || !p.connected || !p.preview_file) continue;
+            const key = `${p.preview_subfolder}/${p.preview_file}`;
+            if (bufferCache.has(key)) return true;
+        }
+        return false;
+    }
+
+    function resolveDisplayChannels() {
+        const chMode = chModeWidget ? chModeWidget.value : lastMeta?.channel_mode || "auto";
+        if (chMode === "mono") return 1;
+        if (chMode === "stereo") return 2;
+
+        // auto: 接続トラックに 2ch 以上が含まれていれば 2 段、すべてモノラルなら 1 段表示
+        let maxCh = 0;
+        for (let i = 0; i < MAX_SLOTS; i++) {
+            const p = lastChannelPeaks[i];
+            if (!p || !p.connected) continue;
+            const key = `${p.preview_subfolder}/${p.preview_file}`;
+            const buf = bufferCache.get(key);
+            const ch = buf ? buf.numberOfChannels : Number(p.channels) || 0;
+            if (ch > maxCh) maxCh = ch;
+        }
+        if (maxCh === 0 && lastMeta) {
+            maxCh = Number(lastMeta.channels) || 0;
+        }
+        return maxCh >= 2 ? 2 : 1;
+    }
+
     function needsBufferLoad() {
         for (let i = 0; i < MAX_SLOTS; i++) {
             const p = lastChannelPeaks[i];
@@ -1418,21 +1763,40 @@ function setupMixerPanel(node) {
         return dur;
     }
 
+    function syncPeakButtonUI() {
+        const playable = hasPlayablePreview();
+        peakBtn.disabled = !playable || isLoadingAudio || peakSearchInFlight;
+        const activePeak = getValidCachedMaxPeak();
+        if (activePeak && !activePeak.silent) {
+            const laneLbl =
+                activePeak.laneCount === 2 ? (activePeak.lane === 1 ? " / R" : " / L") : " / Mono";
+            peakBtn.classList.toggle("is-clip", activePeak.postPeakLin > 1.0);
+            peakBtn.title = `Master の最大PEAK位置へシーク (${formatTime(activePeak.time)} / ${formatDb(activePeak.postPeakLin)}${laneLbl})`;
+        } else {
+            peakBtn.classList.remove("is-clip");
+            if (activePeak && activePeak.silent) {
+                peakBtn.title = "有効な音声（最大PEAK）がありません";
+            } else {
+                peakBtn.title = "Master の最大PEAK位置へシーク";
+            }
+        }
+    }
+
     function updateTransportUI() {
         const playable = hasPlayablePreview();
         totalDuration = computeTimelineDuration();
         playBtn.disabled = !playable || isLoadingAudio;
         stopBtn.disabled = !playable;
-        seekSlider.disabled = !playable || totalDuration <= 0;
-        seekSlider.max = String(Math.max(0.01, totalDuration));
+        syncPeakButtonUI();
+        waveWrap.classList.toggle("is-playable", playable && totalDuration > 0);
         loopBtn.classList.toggle("is-active", Boolean(state.loop));
         loopBtn.setAttribute("aria-pressed", String(Boolean(state.loop)));
         loopBtn.title = state.loop ? "リピート再生: ON" : "リピート再生: OFF";
 
         if (!isPlaying) {
             playOffset = Math.min(playOffset, totalDuration);
-            seekSlider.value = String(playOffset);
             timeText.textContent = `${formatTime(playOffset)} / ${formatTime(totalDuration)}`;
+            drawWaveOverlay(playOffset);
         }
         if (isLoadingAudio) {
             playBtn.textContent = "…";
@@ -1444,7 +1808,1501 @@ function setupMixerPanel(node) {
             playBtn.textContent = "▶";
             playBtn.classList.remove("is-playing");
         }
+        updateWaveEmptyMessage();
     }
+
+    function updateWaveEmptyMessage() {
+        if (!hasPlayablePreview()) {
+            waveEmptyEl.style.display = "flex";
+            waveEmptyEl.textContent = "ワークフローを実行すると Master 波形を表示します（クリック／ドラッグでシーク）";
+        } else if (hasLoadedPreviewBuffer()) {
+            waveEmptyEl.style.display = "none";
+        } else if (isLoadingAudio) {
+            waveEmptyEl.style.display = "flex";
+            waveEmptyEl.textContent = "Master 波形を読み込み中…";
+        } else if (waveLoadFailed) {
+            waveEmptyEl.style.display = "flex";
+            waveEmptyEl.textContent = "▶ を押すとプレビュー音声と Master 波形を読み込みます";
+        } else {
+            waveEmptyEl.style.display = "flex";
+            waveEmptyEl.textContent = "Master 波形を読み込み中…";
+        }
+    }
+
+    // ---- Master Waveform Canvas Rendering ----
+
+    function syncWaveformCanvasSize() {
+        const rect = waveWrap.getBoundingClientRect();
+        const w = Math.floor(rect.width || 0);
+        const h = Math.floor(rect.height || WAVE_PANEL_HEIGHT);
+        if (w <= 0 || h <= 0) return false;
+        const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+        if (w === waveWidth && h === waveHeight && dpr === waveDpr) return false;
+
+        waveWidth = w;
+        waveHeight = h;
+        waveDpr = dpr;
+
+        waveBaseCanvas.width = Math.round(w * dpr);
+        waveBaseCanvas.height = Math.round(h * dpr);
+        waveOverlayCanvas.width = Math.round(w * dpr);
+        waveOverlayCanvas.height = Math.round(h * dpr);
+
+        scheduleWaveformRender(true);
+        drawWaveOverlay(isPlaying ? waveLastPlayheadSec : playOffset);
+        return true;
+    }
+
+    function computeWaveformData(numBins, exactMode) {
+        if (numBins <= 0) return null;
+        const durTotal = computeTimelineDuration();
+        if (durTotal <= 0) return null;
+
+        const curMode = modeWidget ? modeWidget.value : lastMeta?.mode || "mix";
+        const curLimiter = limiterWidget ? limiterWidget.value : lastMeta?.limiter_mode || "none";
+        const laneCount = resolveDisplayChannels();
+        const masterLin = state.master_muted ? 0.0 : dbToLinear(state.master_gain_db);
+        const preMixSig = exactMode ? getPeakPreMasterSignature() : "";
+
+        const allEntries = [];
+        const audibleEntries = [];
+        const segments = [];
+        let concatCursor = 0.0;
+        let maxSr = 0;
+
+        for (let i = 0; i < MAX_SLOTS; i++) {
+            const p = lastChannelPeaks[i];
+            if (!p || !p.connected || !p.preview_file) continue;
+            const key = `${p.preview_subfolder}/${p.preview_file}`;
+            const buf = bufferCache.get(key);
+            if (!buf || buf.length <= 0 || buf.duration <= 0) continue;
+
+            const sr = buf.sampleRate;
+            const len = buf.length;
+            const dur = buf.duration;
+            const chCount = buf.numberOfChannels;
+            if (sr > maxSr) maxSr = sr;
+
+            const segStart = curMode === "concat" ? concatCursor : 0.0;
+            const segEnd = curMode === "concat" ? concatCursor + dur : dur;
+            if (curMode === "concat") {
+                segments.push({ slot: i + 1, start: segStart, end: segEnd });
+                concatCursor = segEnd;
+            }
+
+            const effGain =
+                (Number(p.preview_scale) || 1.0) *
+                (isChannelAudible(i) ? dbToLinear(state.channels[i].gain_db) : 0.0);
+
+            const entry = {
+                slot: i + 1,
+                buf,
+                sr,
+                len,
+                dur,
+                chCount,
+                c0: buf.getChannelData(0),
+                c1: chCount >= 2 ? buf.getChannelData(1) : buf.getChannelData(0),
+                allCh:
+                    laneCount === 1 && chCount >= 2
+                        ? Array.from({ length: chCount }, (_, c) => buf.getChannelData(c))
+                        : null,
+                invCh: chCount > 0 ? 1.0 / chCount : 1.0,
+                effGain,
+                segStart,
+                segEnd,
+                loops: curMode === "mix_loop" && dur < durTotal - 1e-4,
+            };
+            allEntries.push(entry);
+            if (effGain > 0) {
+                audibleEntries.push(entry);
+            }
+        }
+
+        if (allEntries.length === 0) return null;
+
+        const minL = new Float32Array(numBins);
+        const maxL = new Float32Array(numBins);
+        const minR = laneCount === 2 ? new Float32Array(numBins) : null;
+        const maxR = laneCount === 2 ? new Float32Array(numBins) : null;
+        const clipL = new Uint8Array(numBins);
+        const clipR = laneCount === 2 ? new Uint8Array(numBins) : null;
+
+        if (audibleEntries.length === 0 || masterLin <= 0) {
+            if (exactMode && audibleEntries.length === 0) {
+                cachedMaxPeak = {
+                    preKey: preMixSig,
+                    preMasterPeakLin: 0.0,
+                    time: 0.0,
+                    lane: 0,
+                    laneCount,
+                    silent: true,
+                };
+            }
+            return {
+                numBins,
+                laneCount,
+                duration: durTotal,
+                minL,
+                maxL,
+                minR,
+                maxR,
+                clipL,
+                clipR,
+                segments,
+                curMode,
+            };
+        }
+
+        const dt = durTotal / numBins;
+        const rawMinL = new Float32Array(numBins);
+        const rawMaxL = new Float32Array(numBins);
+        const rawMinR = laneCount === 2 ? new Float32Array(numBins) : null;
+        const rawMaxR = laneCount === 2 ? new Float32Array(numBins) : null;
+        let waveRawPeak = 0.0;
+        let bestRawLin = 0.0;
+        let bestTime = 0.0;
+        let bestLane = 0;
+
+        if (curMode === "concat") {
+            if (exactMode) {
+                // 確定描画: 予算上限なし・全サンプルを過不足なく1回ずつ走査して min/max と最大PEAKを集計
+                const binHasSample = new Uint8Array(numBins);
+                const invDurBins = numBins / durTotal;
+
+                for (let k = 0; k < audibleEntries.length; k++) {
+                    const e = audibleEntries[k];
+                    const g = e.effGain * masterLin;
+                    const len = e.len;
+                    const sr = e.sr;
+                    const segStart = e.segStart;
+                    const bStart = Math.max(0, Math.floor(segStart * invDurBins));
+                    const bEnd = Math.min(numBins - 1, Math.floor(e.segEnd * invDurBins));
+
+                    let localBestAbs = -1.0;
+                    let localBestIdx = 0;
+                    let localBestLane = 0;
+
+                    if (laneCount === 2) {
+                        const c0 = e.c0;
+                        const c1 = e.c1;
+                        for (let b = bStart; b <= bEnd; b++) {
+                            const t0 = b * dt;
+                            const t1 = (b + 1) * dt;
+                            const s0 = b === bStart ? 0 : Math.max(0, Math.floor((t0 - segStart) * sr));
+                            const s1 = b === bEnd ? len : Math.min(len, Math.floor((t1 - segStart) * sr));
+                            if (s1 <= s0) continue;
+
+                            let loL = Infinity;
+                            let hiL = -Infinity;
+                            let loR = Infinity;
+                            let hiR = -Infinity;
+                            for (let s = s0; s < s1; s++) {
+                                const xL = c0[s];
+                                const xR = c1[s];
+                                const vL = xL * g;
+                                const vR = xR * g;
+                                if (vL < loL) loL = vL;
+                                if (vL > hiL) hiL = vL;
+                                if (vR < loR) loR = vR;
+                                if (vR > hiR) hiR = vR;
+                                const aL = xL < 0 ? -xL : xL;
+                                if (aL > localBestAbs) {
+                                    localBestAbs = aL;
+                                    localBestIdx = s;
+                                    localBestLane = 0;
+                                }
+                                const aR = xR < 0 ? -xR : xR;
+                                if (aR > localBestAbs) {
+                                    localBestAbs = aR;
+                                    localBestIdx = s;
+                                    localBestLane = 1;
+                                }
+                            }
+                            if (!binHasSample[b]) {
+                                rawMinL[b] = loL;
+                                rawMaxL[b] = hiL;
+                                rawMinR[b] = loR;
+                                rawMaxR[b] = hiR;
+                                binHasSample[b] = 1;
+                            } else {
+                                if (loL < rawMinL[b]) rawMinL[b] = loL;
+                                if (hiL > rawMaxL[b]) rawMaxL[b] = hiL;
+                                if (loR < rawMinR[b]) rawMinR[b] = loR;
+                                if (hiR > rawMaxR[b]) rawMaxR[b] = hiR;
+                            }
+                        }
+                    } else if (e.allCh) {
+                        const chs = e.allCh;
+                        const nCh = chs.length;
+                        const invCh = e.invCh;
+                        const scale = invCh * g;
+                        for (let b = bStart; b <= bEnd; b++) {
+                            const t0 = b * dt;
+                            const t1 = (b + 1) * dt;
+                            const s0 = b === bStart ? 0 : Math.max(0, Math.floor((t0 - segStart) * sr));
+                            const s1 = b === bEnd ? len : Math.min(len, Math.floor((t1 - segStart) * sr));
+                            if (s1 <= s0) continue;
+
+                            let loL = Infinity;
+                            let hiL = -Infinity;
+                            for (let s = s0; s < s1; s++) {
+                                let acc = 0.0;
+                                for (let c = 0; c < nCh; c++) acc += chs[c][s];
+                                const a = (acc < 0 ? -acc : acc) * invCh;
+                                if (a > localBestAbs) {
+                                    localBestAbs = a;
+                                    localBestIdx = s;
+                                }
+                                const v = acc * scale;
+                                if (v < loL) loL = v;
+                                if (v > hiL) hiL = v;
+                            }
+                            if (!binHasSample[b]) {
+                                rawMinL[b] = loL;
+                                rawMaxL[b] = hiL;
+                                binHasSample[b] = 1;
+                            } else {
+                                if (loL < rawMinL[b]) rawMinL[b] = loL;
+                                if (hiL > rawMaxL[b]) rawMaxL[b] = hiL;
+                            }
+                        }
+                    } else {
+                        const c0 = e.c0;
+                        for (let b = bStart; b <= bEnd; b++) {
+                            const t0 = b * dt;
+                            const t1 = (b + 1) * dt;
+                            const s0 = b === bStart ? 0 : Math.max(0, Math.floor((t0 - segStart) * sr));
+                            const s1 = b === bEnd ? len : Math.min(len, Math.floor((t1 - segStart) * sr));
+                            if (s1 <= s0) continue;
+
+                            let loL = Infinity;
+                            let hiL = -Infinity;
+                            for (let s = s0; s < s1; s++) {
+                                const x = c0[s];
+                                const v = x * g;
+                                if (v < loL) loL = v;
+                                if (v > hiL) hiL = v;
+                                const a = x < 0 ? -x : x;
+                                if (a > localBestAbs) {
+                                    localBestAbs = a;
+                                    localBestIdx = s;
+                                }
+                            }
+                            if (!binHasSample[b]) {
+                                rawMinL[b] = loL;
+                                rawMaxL[b] = hiL;
+                                binHasSample[b] = 1;
+                            } else {
+                                if (loL < rawMinL[b]) rawMinL[b] = loL;
+                                if (hiL > rawMaxL[b]) rawMaxL[b] = hiL;
+                            }
+                        }
+                    }
+
+                    const scaledPeak = localBestAbs > 0 ? localBestAbs * g : 0.0;
+                    if (scaledPeak > bestRawLin) {
+                        bestRawLin = scaledPeak;
+                        bestTime = segStart + localBestIdx / sr;
+                        bestLane = localBestLane;
+                    }
+                }
+                waveRawPeak = bestRawLin;
+            } else {
+                // ドラッグ中の軽量サンプリング
+                const maxPerEntryBin = 256;
+                for (let b = 0; b < numBins; b++) {
+                    const t0 = b * dt;
+                    const t1 = t0 + dt;
+                    let loL = 0.0;
+                    let hiL = 0.0;
+                    let loR = 0.0;
+                    let hiR = 0.0;
+                    let hasSample = false;
+
+                    for (let k = 0; k < audibleEntries.length; k++) {
+                        const e = audibleEntries[k];
+                        if (e.segEnd <= t0 || e.segStart >= t1) continue;
+                        const s0 = Math.max(0, Math.floor((t0 - e.segStart) * e.sr));
+                        const s1 = Math.min(e.len, Math.ceil((t1 - e.segStart) * e.sr));
+                        const span = s1 - s0;
+                        if (span <= 0) continue;
+
+                        const step = Math.max(1, Math.floor(span / maxPerEntryBin));
+                        const g = e.effGain * masterLin;
+                        if (laneCount === 2) {
+                            const c0 = e.c0;
+                            const c1 = e.c1;
+                            for (let s = s0; s < s1; s += step) {
+                                const vL = c0[s] * g;
+                                const vR = c1[s] * g;
+                                if (!hasSample) {
+                                    loL = hiL = vL;
+                                    loR = hiR = vR;
+                                    hasSample = true;
+                                } else {
+                                    if (vL < loL) loL = vL;
+                                    if (vL > hiL) hiL = vL;
+                                    if (vR < loR) loR = vR;
+                                    if (vR > hiR) hiR = vR;
+                                }
+                            }
+                        } else if (e.allCh) {
+                            const chs = e.allCh;
+                            const nCh = chs.length;
+                            const scale = e.invCh * g;
+                            for (let s = s0; s < s1; s += step) {
+                                let acc = 0.0;
+                                for (let c = 0; c < nCh; c++) acc += chs[c][s];
+                                const v = acc * scale;
+                                if (!hasSample) {
+                                    loL = hiL = v;
+                                    hasSample = true;
+                                } else {
+                                    if (v < loL) loL = v;
+                                    if (v > hiL) hiL = v;
+                                }
+                            }
+                        } else {
+                            const c0 = e.c0;
+                            for (let s = s0; s < s1; s += step) {
+                                const v = c0[s] * g;
+                                if (!hasSample) {
+                                    loL = hiL = v;
+                                    hasSample = true;
+                                } else {
+                                    if (v < loL) loL = v;
+                                    if (v > hiL) hiL = v;
+                                }
+                            }
+                        }
+                    }
+
+                    if (hasSample) {
+                        rawMinL[b] = loL;
+                        rawMaxL[b] = hiL;
+                        const pL = Math.max(Math.abs(loL), Math.abs(hiL));
+                        if (pL > waveRawPeak) waveRawPeak = pL;
+                        if (laneCount === 2) {
+                            rawMinR[b] = loR;
+                            rawMaxR[b] = hiR;
+                            const pR = Math.max(Math.abs(loR), Math.abs(hiR));
+                            if (pR > waveRawPeak) waveRawPeak = pR;
+                        }
+                    }
+                }
+            }
+        } else if (exactMode) {
+            // mix / mix_loop 確定描画: 予算上限なし・全サンプルの min/max を集計し同時に最大PEAK位置を確定
+            const allSameSr = allEntries.every((e) => e.sr === maxSr);
+            const totalFrames = allSameSr
+                ? allEntries.reduce((m, e) => (e.len > m ? e.len : m), 0)
+                : Math.max(1, Math.round(durTotal * maxSr));
+            const nAudible = audibleEntries.length;
+            const c0s = audibleEntries.map((e) => e.c0);
+            const c1s = audibleEntries.map((e) => e.c1);
+            const lens = audibleEntries.map((e) => e.len);
+            const gains = audibleEntries.map((e) => e.effGain * masterLin);
+            const loopsArr = audibleEntries.map((e) => e.loops);
+            const anyLoops = loopsArr.some(Boolean);
+            const allChs = audibleEntries.map((e) => e.allCh);
+            const invChs = audibleEntries.map((e) => e.invCh);
+            const anyMultiChMono = laneCount === 1 && allChs.some(Boolean);
+            const ratios = allSameSr ? null : audibleEntries.map((e) => e.sr / maxSr);
+
+            let bestIdx = 0;
+
+            for (let b = 0; b < numBins; b++) {
+                const s0 = Math.floor((b * totalFrames) / numBins);
+                const s1 = Math.floor(((b + 1) * totalFrames) / numBins);
+                if (s1 <= s0) continue;
+
+                let loL = Infinity;
+                let hiL = -Infinity;
+                let loR = Infinity;
+                let hiR = -Infinity;
+
+                if (allSameSr && laneCount === 2 && !anyLoops) {
+                    for (let s = s0; s < s1; s++) {
+                        let sumL = 0.0;
+                        let sumR = 0.0;
+                        for (let j = 0; j < nAudible; j++) {
+                            if (s < lens[j]) {
+                                const g = gains[j];
+                                sumL += c0s[j][s] * g;
+                                sumR += c1s[j][s] * g;
+                            }
+                        }
+                        if (sumL < loL) loL = sumL;
+                        if (sumL > hiL) hiL = sumL;
+                        if (sumR < loR) loR = sumR;
+                        if (sumR > hiR) hiR = sumR;
+                        const aL = sumL < 0 ? -sumL : sumL;
+                        if (aL > bestRawLin) {
+                            bestRawLin = aL;
+                            bestIdx = s;
+                            bestLane = 0;
+                        }
+                        const aR = sumR < 0 ? -sumR : sumR;
+                        if (aR > bestRawLin) {
+                            bestRawLin = aR;
+                            bestIdx = s;
+                            bestLane = 1;
+                        }
+                    }
+                } else if (allSameSr && laneCount === 2) {
+                    for (let s = s0; s < s1; s++) {
+                        let sumL = 0.0;
+                        let sumR = 0.0;
+                        for (let j = 0; j < nAudible; j++) {
+                            const lenj = lens[j];
+                            let idx = s;
+                            if (idx >= lenj) {
+                                if (!loopsArr[j]) continue;
+                                idx %= lenj;
+                            }
+                            const g = gains[j];
+                            sumL += c0s[j][idx] * g;
+                            sumR += c1s[j][idx] * g;
+                        }
+                        if (sumL < loL) loL = sumL;
+                        if (sumL > hiL) hiL = sumL;
+                        if (sumR < loR) loR = sumR;
+                        if (sumR > hiR) hiR = sumR;
+                        const aL = sumL < 0 ? -sumL : sumL;
+                        if (aL > bestRawLin) {
+                            bestRawLin = aL;
+                            bestIdx = s;
+                            bestLane = 0;
+                        }
+                        const aR = sumR < 0 ? -sumR : sumR;
+                        if (aR > bestRawLin) {
+                            bestRawLin = aR;
+                            bestIdx = s;
+                            bestLane = 1;
+                        }
+                    }
+                } else if (allSameSr && !anyMultiChMono && !anyLoops) {
+                    for (let s = s0; s < s1; s++) {
+                        let sumL = 0.0;
+                        for (let j = 0; j < nAudible; j++) {
+                            if (s < lens[j]) {
+                                sumL += c0s[j][s] * gains[j];
+                            }
+                        }
+                        if (sumL < loL) loL = sumL;
+                        if (sumL > hiL) hiL = sumL;
+                        const aL = sumL < 0 ? -sumL : sumL;
+                        if (aL > bestRawLin) {
+                            bestRawLin = aL;
+                            bestIdx = s;
+                            bestLane = 0;
+                        }
+                    }
+                } else {
+                    for (let s = s0; s < s1; s++) {
+                        let sumL = 0.0;
+                        let sumR = 0.0;
+                        for (let j = 0; j < nAudible; j++) {
+                            const lenj = lens[j];
+                            let idx = allSameSr ? s : Math.floor(s * ratios[j]);
+                            if (idx >= lenj) {
+                                if (!loopsArr[j]) continue;
+                                idx %= lenj;
+                            }
+                            const g = gains[j];
+                            if (laneCount === 2) {
+                                sumL += c0s[j][idx] * g;
+                                sumR += c1s[j][idx] * g;
+                            } else {
+                                const chs = allChs[j];
+                                if (chs) {
+                                    let acc = 0.0;
+                                    for (let c = 0; c < chs.length; c++) acc += chs[c][idx];
+                                    sumL += acc * invChs[j] * g;
+                                } else {
+                                    sumL += c0s[j][idx] * g;
+                                }
+                            }
+                        }
+                        if (sumL < loL) loL = sumL;
+                        if (sumL > hiL) hiL = sumL;
+                        const aL = sumL < 0 ? -sumL : sumL;
+                        if (aL > bestRawLin) {
+                            bestRawLin = aL;
+                            bestIdx = s;
+                            bestLane = 0;
+                        }
+                        if (laneCount === 2) {
+                            if (sumR < loR) loR = sumR;
+                            if (sumR > hiR) hiR = sumR;
+                            const aR = sumR < 0 ? -sumR : sumR;
+                            if (aR > bestRawLin) {
+                                bestRawLin = aR;
+                                bestIdx = s;
+                                bestLane = 1;
+                            }
+                        }
+                    }
+                }
+
+                rawMinL[b] = loL;
+                rawMaxL[b] = hiL;
+                if (laneCount === 2) {
+                    rawMinR[b] = loR;
+                    rawMaxR[b] = hiR;
+                }
+            }
+
+            bestTime = bestIdx / maxSr;
+            waveRawPeak = bestRawLin;
+        } else {
+            // mix / mix_loop フェーダードラッグ中の軽量サンプリング
+            const refSR = Math.max(8000, maxSr || 44100);
+            const framesPerBin = Math.max(1, Math.round(dt * refSR));
+            const maxBudget = 420000;
+            const nAudible = audibleEntries.length;
+            const samplesPerBin = Math.max(
+                1,
+                Math.min(framesPerBin, Math.floor(maxBudget / (numBins * nAudible)))
+            );
+            const subDt = dt / samplesPerBin;
+
+            for (let b = 0; b < numBins; b++) {
+                const t0 = b * dt;
+                let loL = 0.0;
+                let hiL = 0.0;
+                let loR = 0.0;
+                let hiR = 0.0;
+                let first = true;
+
+                for (let k = 0; k < samplesPerBin; k++) {
+                    const t = t0 + (k + 0.5) * subDt;
+                    let sumL = 0.0;
+                    let sumR = 0.0;
+
+                    for (let j = 0; j < nAudible; j++) {
+                        const e = audibleEntries[j];
+                        let idx;
+                        if (e.loops) {
+                            idx = Math.floor(t * e.sr) % e.len;
+                        } else {
+                            if (t >= e.dur) continue;
+                            idx = Math.floor(t * e.sr);
+                            if (idx >= e.len) continue;
+                        }
+                        if (laneCount === 2) {
+                            sumL += e.c0[idx] * e.effGain;
+                            sumR += e.c1[idx] * e.effGain;
+                        } else if (e.allCh) {
+                            let acc = 0.0;
+                            const chs = e.allCh;
+                            for (let c = 0; c < chs.length; c++) acc += chs[c][idx];
+                            sumL += acc * e.invCh * e.effGain;
+                        } else {
+                            sumL += e.c0[idx] * e.effGain;
+                        }
+                    }
+
+                    const vL = sumL * masterLin;
+                    if (first) {
+                        loL = hiL = vL;
+                        if (laneCount === 2) {
+                            const vR = sumR * masterLin;
+                            loR = hiR = vR;
+                        }
+                        first = false;
+                    } else {
+                        if (vL < loL) loL = vL;
+                        if (vL > hiL) hiL = vL;
+                        if (laneCount === 2) {
+                            const vR = sumR * masterLin;
+                            if (vR < loR) loR = vR;
+                            if (vR > hiR) hiR = vR;
+                        }
+                    }
+                }
+
+                if (!first) {
+                    rawMinL[b] = loL;
+                    rawMaxL[b] = hiL;
+                    const pL = Math.max(Math.abs(loL), Math.abs(hiL));
+                    if (pL > waveRawPeak) waveRawPeak = pL;
+                    if (laneCount === 2) {
+                        rawMinR[b] = loR;
+                        rawMaxR[b] = hiR;
+                        const pR = Math.max(Math.abs(loR), Math.abs(hiR));
+                        if (pR > waveRawPeak) waveRawPeak = pR;
+                    }
+                }
+            }
+        }
+
+        if (exactMode) {
+            // 全サンプル走査で確定した最大PEAK（マスター適用前の値）をキャッシュし、
+            // MASTER フェーダー・ミュート・limiter_mode 変更時も即座に実測値を導出できるようにする
+            const preMasterPeakLin = masterLin > 0 ? bestRawLin / masterLin : 0.0;
+            cachedMaxPeak = {
+                preKey: preMixSig,
+                preMasterPeakLin,
+                time: Math.max(0.0, Math.min(durTotal, bestTime)),
+                lane: bestLane,
+                laneCount,
+                silent: preMasterPeakLin <= 1e-6,
+            };
+        }
+
+        let normScale = 1.0;
+        if (curLimiter === "normalize") {
+            const est = computeEstimatedMasterPeak();
+            const refPeak = exactMode ? waveRawPeak : (est.isEst ? waveRawPeak : est.preNormPeak);
+            if (refPeak > NORMALIZE_CEILING && refPeak > 0) {
+                normScale = NORMALIZE_CEILING / refPeak;
+            }
+        }
+
+        for (let b = 0; b < numBins; b++) {
+            const yLoL = applyLimiterSample(rawMinL[b], curLimiter, normScale);
+            const yHiL = applyLimiterSample(rawMaxL[b], curLimiter, normScale);
+            minL[b] = yLoL;
+            maxL[b] = yHiL;
+            if (yLoL < -1.0001 || yHiL > 1.0001) clipL[b] = 1;
+
+            if (laneCount === 2) {
+                const yLoR = applyLimiterSample(rawMinR[b], curLimiter, normScale);
+                const yHiR = applyLimiterSample(rawMaxR[b], curLimiter, normScale);
+                minR[b] = yLoR;
+                maxR[b] = yHiR;
+                if (yLoR < -1.0001 || yHiR > 1.0001) clipR[b] = 1;
+            }
+        }
+
+        return {
+            numBins,
+            laneCount,
+            duration: durTotal,
+            minL,
+            maxL,
+            minR,
+            maxR,
+            clipL,
+            clipR,
+            segments,
+            curMode,
+        };
+    }
+
+    // ---- Master 最大 PEAK 位置の探索 & ジャンプ ----
+
+    function getPeakPreMasterSignature() {
+        const curMode = modeWidget ? modeWidget.value : lastMeta?.mode || "mix";
+        const chMode = chModeWidget ? chModeWidget.value : lastMeta?.channel_mode || "auto";
+        const parts = [loadGeneration, curMode, chMode];
+        for (let i = 0; i < MAX_SLOTS; i++) {
+            const p = lastChannelPeaks[i];
+            const ch = state.channels[i];
+            const hasBuf =
+                p &&
+                p.connected &&
+                p.preview_file &&
+                bufferCache.has(`${p.preview_subfolder}/${p.preview_file}`);
+            parts.push(
+                hasBuf ? p.preview_file : "",
+                hasBuf ? Number(p.preview_scale) || 1.0 : 0,
+                ch.gain_db,
+                ch.muted ? 1 : 0,
+                ch.solo ? 1 : 0
+            );
+        }
+        return parts.join("|");
+    }
+
+    function getValidCachedMaxPeak() {
+        if (!cachedMaxPeak) return null;
+        if (cachedMaxPeak.preKey !== getPeakPreMasterSignature()) return null;
+        const curLimiter = limiterWidget ? limiterWidget.value : lastMeta?.limiter_mode || "none";
+        const masterLin = state.master_muted ? 0.0 : dbToLinear(state.master_gain_db);
+        const rawPeakLin = cachedMaxPeak.preMasterPeakLin * masterLin;
+        const postPeakLin = applyLimiterPreview(rawPeakLin, curLimiter);
+        return {
+            preKey: cachedMaxPeak.preKey,
+            preMasterPeakLin: cachedMaxPeak.preMasterPeakLin,
+            time: cachedMaxPeak.time,
+            rawPeakLin,
+            postPeakLin,
+            lane: cachedMaxPeak.lane,
+            laneCount: cachedMaxPeak.laneCount,
+            silent: rawPeakLin <= 1e-6,
+        };
+    }
+
+    function buildMixEntriesForScan() {
+        const curMode = modeWidget ? modeWidget.value : lastMeta?.mode || "mix";
+        const curLimiter = limiterWidget ? limiterWidget.value : lastMeta?.limiter_mode || "none";
+        const laneCount = resolveDisplayChannels();
+        const masterLin = state.master_muted ? 0.0 : dbToLinear(state.master_gain_db);
+        const durTotal = computeTimelineDuration();
+
+        const allEntries = [];
+        const audibleEntries = [];
+        let concatCursor = 0.0;
+        let maxSr = 0;
+
+        for (let i = 0; i < MAX_SLOTS; i++) {
+            const p = lastChannelPeaks[i];
+            if (!p || !p.connected || !p.preview_file) continue;
+            const key = `${p.preview_subfolder}/${p.preview_file}`;
+            const buf = bufferCache.get(key);
+            if (!buf || buf.length <= 0 || buf.duration <= 0) continue;
+
+            const sr = buf.sampleRate;
+            const len = buf.length;
+            const dur = buf.duration;
+            const chCount = buf.numberOfChannels;
+            if (sr > maxSr) maxSr = sr;
+
+            const segStart = curMode === "concat" ? concatCursor : 0.0;
+            const segEnd = curMode === "concat" ? concatCursor + dur : dur;
+            if (curMode === "concat") {
+                concatCursor = segEnd;
+            }
+
+            const effGain =
+                (Number(p.preview_scale) || 1.0) *
+                (isChannelAudible(i) ? dbToLinear(state.channels[i].gain_db) : 0.0);
+
+            const entry = {
+                sr,
+                len,
+                dur,
+                chCount,
+                c0: buf.getChannelData(0),
+                c1: chCount >= 2 ? buf.getChannelData(1) : buf.getChannelData(0),
+                allCh:
+                    laneCount === 1 && chCount >= 2
+                        ? Array.from({ length: chCount }, (_, c) => buf.getChannelData(c))
+                        : null,
+                invCh: chCount > 0 ? 1.0 / chCount : 1.0,
+                effGain,
+                segStart,
+                segEnd,
+                loops: curMode === "mix_loop" && dur < durTotal - 1e-4,
+            };
+            allEntries.push(entry);
+            if (effGain > 0) {
+                audibleEntries.push(entry);
+            }
+        }
+
+        return { curMode, curLimiter, laneCount, masterLin, durTotal, maxSr, allEntries, audibleEntries };
+    }
+
+    function findMasterMaxPeak() {
+        const preKey = getPeakPreMasterSignature();
+        const cached = getValidCachedMaxPeak();
+        if (cached) return cached;
+
+        const {
+            curMode,
+            laneCount,
+            masterLin,
+            durTotal,
+            maxSr,
+            allEntries,
+            audibleEntries,
+        } = buildMixEntriesForScan();
+
+        if (durTotal <= 0 || allEntries.length === 0 || audibleEntries.length === 0) {
+            cachedMaxPeak = {
+                preKey,
+                preMasterPeakLin: 0.0,
+                time: 0.0,
+                lane: 0,
+                laneCount,
+                silent: true,
+            };
+            return getValidCachedMaxPeak();
+        }
+        if (masterLin <= 0) {
+            return {
+                preKey,
+                preMasterPeakLin: 0.0,
+                time: 0.0,
+                rawPeakLin: 0.0,
+                postPeakLin: 0.0,
+                lane: 0,
+                laneCount,
+                silent: true,
+            };
+        }
+
+        let bestRawLin = 0.0;
+        let bestTime = 0.0;
+        let bestLane = 0;
+
+        if (curMode === "concat") {
+            // concat は各トラックを独立走査できるため全サンプル高速探索
+            for (let j = 0; j < audibleEntries.length; j++) {
+                const e = audibleEntries[j];
+                const g = e.effGain * masterLin;
+                const len = e.len;
+                let localBestLin = -1.0;
+                let localBestIdx = 0;
+                let localBestLane = 0;
+
+                if (laneCount === 2) {
+                    const c0 = e.c0;
+                    const c1 = e.c1;
+                    for (let s = 0; s < len; s++) {
+                        const aL = Math.abs(c0[s]);
+                        const aR = Math.abs(c1[s]);
+                        if (aL > localBestLin) {
+                            localBestLin = aL;
+                            localBestIdx = s;
+                            localBestLane = 0;
+                        }
+                        if (aR > localBestLin) {
+                            localBestLin = aR;
+                            localBestIdx = s;
+                            localBestLane = 1;
+                        }
+                    }
+                } else if (e.allCh) {
+                    const chs = e.allCh;
+                    const nCh = chs.length;
+                    const invCh = e.invCh;
+                    for (let s = 0; s < len; s++) {
+                        let acc = 0.0;
+                        for (let c = 0; c < nCh; c++) acc += chs[c][s];
+                        const a = Math.abs(acc * invCh);
+                        if (a > localBestLin) {
+                            localBestLin = a;
+                            localBestIdx = s;
+                        }
+                    }
+                } else {
+                    const c0 = e.c0;
+                    for (let s = 0; s < len; s++) {
+                        const a = Math.abs(c0[s]);
+                        if (a > localBestLin) {
+                            localBestLin = a;
+                            localBestIdx = s;
+                        }
+                    }
+                }
+
+                const scaledPeak = localBestLin * g;
+                if (scaledPeak > bestRawLin) {
+                    bestRawLin = scaledPeak;
+                    bestTime = e.segStart + localBestIdx / e.sr;
+                    bestLane = localBestLane;
+                }
+            }
+        } else {
+            // mix / mix_loop: 全トラック同一サンプルレートなら整数インデックス高速経路を使う
+            const allSameSr = allEntries.every((e) => e.sr === maxSr);
+            const totalFrames = allSameSr
+                ? allEntries.reduce((m, e) => (e.len > m ? e.len : m), 0)
+                : Math.max(1, Math.round(durTotal * maxSr));
+            const nAudible = audibleEntries.length;
+            const ratios = allSameSr ? null : audibleEntries.map((e) => e.sr / maxSr);
+
+            const scanRange = (startF, endF, step) => {
+                let rBestAbs = -1.0;
+                let rBestIdx = startF;
+                let rBestLane = 0;
+
+                for (let s = startF; s < endF; s += step) {
+                    let sumL = 0.0;
+                    let sumR = 0.0;
+                    for (let j = 0; j < nAudible; j++) {
+                        const e = audibleEntries[j];
+                        const idxRaw = allSameSr ? s : Math.floor(s * ratios[j]);
+                        let idx;
+                        if (e.loops) {
+                            idx = idxRaw % e.len;
+                        } else {
+                            if (idxRaw >= e.len) continue;
+                            idx = idxRaw;
+                        }
+                        if (laneCount === 2) {
+                            sumL += e.c0[idx] * e.effGain;
+                            sumR += e.c1[idx] * e.effGain;
+                        } else if (e.allCh) {
+                            let acc = 0.0;
+                            const chs = e.allCh;
+                            for (let c = 0; c < chs.length; c++) acc += chs[c][idx];
+                            sumL += acc * e.invCh * e.effGain;
+                        } else {
+                            sumL += e.c0[idx] * e.effGain;
+                        }
+                    }
+
+                    const aL = Math.abs(sumL);
+                    if (aL > rBestAbs) {
+                        rBestAbs = aL;
+                        rBestIdx = s;
+                        rBestLane = 0;
+                    }
+                    if (laneCount === 2) {
+                        const aR = Math.abs(sumR);
+                        if (aR > rBestAbs) {
+                            rBestAbs = aR;
+                            rBestIdx = s;
+                            rBestLane = 1;
+                        }
+                    }
+                }
+                return { abs: rBestAbs, idx: rBestIdx, lane: rBestLane };
+            };
+
+            let best;
+            if (totalFrames <= MAX_PEAK_SCAN_FRAMES) {
+                best = scanRange(0, totalFrames, 1);
+            } else {
+                const step = Math.ceil(totalFrames / MAX_PEAK_SCAN_FRAMES);
+                const coarse = scanRange(0, totalFrames, step);
+                const winHalf = step * 64;
+                const refStart = Math.max(0, coarse.idx - winHalf);
+                const refEnd = Math.min(totalFrames, coarse.idx + winHalf + 1);
+                best = scanRange(refStart, refEnd, 1);
+            }
+
+            if (best.abs > 0) {
+                bestRawLin = best.abs * masterLin;
+                bestTime = best.idx / maxSr;
+                bestLane = best.lane;
+            }
+        }
+
+        const clampedTime = Math.max(0.0, Math.min(durTotal, bestTime));
+        const preMasterPeakLin = masterLin > 0 ? bestRawLin / masterLin : 0.0;
+        cachedMaxPeak = {
+            preKey,
+            preMasterPeakLin,
+            time: clampedTime,
+            lane: bestLane,
+            laneCount,
+            silent: preMasterPeakLin <= 1e-6,
+        };
+        return getValidCachedMaxPeak();
+    }
+
+    function flashPeakButton() {
+        peakBtn.classList.add("is-flash");
+        if (peakFlashTimer !== null) clearTimeout(peakFlashTimer);
+        peakFlashTimer = setTimeout(() => {
+            peakFlashTimer = null;
+            peakBtn.classList.remove("is-flash");
+        }, 650);
+    }
+
+    async function jumpToMasterMaxPeak() {
+        if (!hasPlayablePreview() || isLoadingAudio || peakSearchInFlight) return;
+
+        if (needsBufferLoad()) {
+            peakSearchInFlight = true;
+            isLoadingAudio = true;
+            updateTransportUI();
+            try {
+                await loadPreviewBuffers(isPlaying);
+                scheduleWaveformRender(true);
+            } catch (err) {
+                console.error("[MultiAudioMixer8] Failed to load preview audio for peak jump:", err);
+                waveLoadFailed = true;
+                peakSearchInFlight = false;
+                isLoadingAudio = false;
+                updateTransportUI();
+                return;
+            }
+            peakSearchInFlight = false;
+            isLoadingAudio = false;
+        }
+
+        totalDuration = computeTimelineDuration();
+        if (totalDuration <= 0) {
+            updateTransportUI();
+            return;
+        }
+
+        const peak = findMasterMaxPeak();
+        updateTransportUI();
+        if (!isPlaying) {
+            updateMasterStaticMeter();
+        }
+        if (peak.silent) {
+            drawWaveOverlay(isPlaying ? waveLastPlayheadSec : playOffset);
+            return;
+        }
+
+        playOffset = peak.time;
+        timeText.textContent = `${formatTime(peak.time)} / ${formatTime(totalDuration)}`;
+        peakToastUntil = performance.now() + 2600;
+        if (peakToastTimer !== null) clearTimeout(peakToastTimer);
+        peakToastTimer = setTimeout(() => {
+            peakToastTimer = null;
+            if (!isPlaying) {
+                drawWaveOverlay(playOffset);
+            }
+        }, 2650);
+
+        flashPeakButton();
+        if (isPlaying) {
+            startPlayback(peak.time);
+        } else {
+            drawWaveOverlay(peak.time);
+        }
+    }
+
+    function drawLaneWaveform(ctx, plotX, plotW, lane, minArr, maxArr, clipArr) {
+        const midY = lane.top + lane.height / 2;
+        const halfAmp = Math.max(4, lane.height / 2 - 2);
+        const n = minArr.length;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(plotX, lane.top, plotW, lane.height);
+        ctx.clip();
+
+        // ポリゴン塗りつぶし & 輪郭（comfyui-audio-daw-view 準拠）
+        ctx.beginPath();
+        for (let i = 0; i < n; i++) {
+            const x = plotX + (i + 0.5) * (plotW / n);
+            const vHi = Math.max(-1.0, Math.min(1.0, maxArr[i]));
+            const y = midY - vHi * halfAmp;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        }
+        for (let i = n - 1; i >= 0; i--) {
+            const x = plotX + (i + 0.5) * (plotW / n);
+            const vLo = Math.max(-1.0, Math.min(1.0, minArr[i]));
+            const y = midY - vLo * halfAmp;
+            ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = WAVE_COLORS.waveFill;
+        ctx.fill();
+        ctx.strokeStyle = WAVE_COLORS.waveStroke;
+        ctx.lineWidth = 1;
+        ctx.lineJoin = "round";
+        ctx.stroke();
+
+        // 0 dBFS 超過（limiter_mode = none でクリップしている位置）を赤線で明示
+        ctx.fillStyle = WAVE_COLORS.clipMark;
+        const colW = Math.max(1, plotW / n);
+        for (let i = 0; i < n; i++) {
+            if (!clipArr[i]) continue;
+            const x = plotX + i * (plotW / n);
+            if (maxArr[i] > 1.0001) {
+                ctx.fillRect(x, lane.top, colW, 2);
+            }
+            if (minArr[i] < -1.0001) {
+                ctx.fillRect(x, lane.top + lane.height - 2, colW, 2);
+            }
+        }
+        ctx.restore();
+    }
+
+    function drawWaveformBase(exactMode = true) {
+        if (!waveBaseCtx) return;
+        if (waveWidth <= 0 || waveHeight <= 0) {
+            const rect = waveWrap.getBoundingClientRect();
+            if (!rect.width) return;
+            syncWaveformCanvasSize();
+            return;
+        }
+
+        const ctx = waveBaseCtx;
+        const w = waveWidth;
+        const h = waveHeight;
+        const plotX = WAVE_PAD_LEFT;
+        const plotW = Math.max(10, w - WAVE_PAD_LEFT - WAVE_PAD_RIGHT);
+        const laneCount = resolveDisplayChannels();
+        const lanes = getWaveLanes(h, laneCount);
+        const durTotal = computeTimelineDuration();
+
+        ctx.save();
+        ctx.setTransform(waveDpr, 0, 0, waveDpr, 0, 0);
+
+        // 背景
+        ctx.fillStyle = WAVE_COLORS.canvasBg;
+        ctx.fillRect(0, 0, w, h);
+
+        // ルーラー境界線
+        ctx.strokeStyle = WAVE_COLORS.grid;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, WAVE_RULER_H - 0.5);
+        ctx.lineTo(w, WAVE_RULER_H - 0.5);
+        ctx.stroke();
+
+        // トラック表示領域の背景とセンター線・振幅グリッド
+        for (const lane of lanes) {
+            ctx.fillStyle = WAVE_COLORS.trackBg;
+            ctx.fillRect(plotX, lane.top, plotW, lane.height);
+
+            ctx.strokeStyle = WAVE_COLORS.grid;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(plotX + 0.5, lane.top + 0.5, plotW - 1, lane.height - 1);
+
+            const midY = lane.top + lane.height / 2;
+            const halfAmp = Math.max(4, lane.height / 2 - 2);
+
+            // ±0.5 補助線
+            ctx.strokeStyle = WAVE_COLORS.grid;
+            ctx.beginPath();
+            ctx.moveTo(plotX, Math.round(midY - halfAmp * 0.5) + 0.5);
+            ctx.lineTo(plotX + plotW, Math.round(midY - halfAmp * 0.5) + 0.5);
+            ctx.moveTo(plotX, Math.round(midY + halfAmp * 0.5) + 0.5);
+            ctx.lineTo(plotX + plotW, Math.round(midY + halfAmp * 0.5) + 0.5);
+            ctx.stroke();
+
+            // センター基準線 (0.0)
+            ctx.strokeStyle = WAVE_COLORS.centerLine;
+            ctx.beginPath();
+            ctx.moveTo(plotX, Math.round(midY) + 0.5);
+            ctx.lineTo(plotX + plotW, Math.round(midY) + 0.5);
+            ctx.stroke();
+
+            // 左側 振幅目盛り
+            ctx.fillStyle = WAVE_COLORS.textMuted;
+            ctx.font = '8px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+            ctx.textAlign = "right";
+            ctx.textBaseline = "top";
+            ctx.fillText("1.0", plotX - 3, lane.top + 1);
+            ctx.textBaseline = "middle";
+            ctx.fillText("0", plotX - 3, midY);
+            ctx.textBaseline = "bottom";
+            ctx.fillText("-1.0", plotX - 3, lane.top + lane.height - 1);
+        }
+
+        // タイムラインルーラー & 縦グリッド線
+        if (durTotal > 0) {
+            const step = pickRulerStep(durTotal, plotW);
+            ctx.font = '8.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+            ctx.textBaseline = "middle";
+
+            for (let t = 0; t <= durTotal + step * 0.001; t += step) {
+                const ratio = Math.min(1, t / durTotal);
+                const x = plotX + ratio * plotW;
+
+                ctx.strokeStyle = WAVE_COLORS.grid;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(Math.round(x) + 0.5, WAVE_RULER_H);
+                ctx.lineTo(Math.round(x) + 0.5, h - WAVE_PAD_BOTTOM);
+                ctx.stroke();
+
+                ctx.strokeStyle = WAVE_COLORS.centerLine;
+                ctx.beginPath();
+                ctx.moveTo(Math.round(x) + 0.5, WAVE_RULER_H - 5);
+                ctx.lineTo(Math.round(x) + 0.5, WAVE_RULER_H);
+                ctx.stroke();
+
+                if (x < plotX + plotW - 18 || t === 0) {
+                    ctx.fillStyle = WAVE_COLORS.textMuted;
+                    ctx.textAlign = t === 0 ? "left" : "center";
+                    const labelX = t === 0 ? plotX + 2 : x;
+                    ctx.fillText(formatRulerTick(t, step), labelX, WAVE_RULER_H / 2);
+                }
+
+                const halfT = t + step * 0.5;
+                if (halfT < durTotal) {
+                    const hx = plotX + (halfT / durTotal) * plotW;
+                    ctx.strokeStyle = WAVE_COLORS.grid;
+                    ctx.beginPath();
+                    ctx.moveTo(Math.round(hx) + 0.5, WAVE_RULER_H - 3);
+                    ctx.lineTo(Math.round(hx) + 0.5, WAVE_RULER_H);
+                    ctx.stroke();
+                }
+            }
+        }
+
+        // 波形データ計算・描画
+        const numBins = Math.max(120, Math.min(2048, Math.floor(plotW)));
+        const data = hasLoadedPreviewBuffer() ? computeWaveformData(numBins, exactMode) : null;
+        if (exactMode && data) {
+            syncPeakButtonUI();
+            if (!isPlaying) {
+                updateMasterStaticMeter();
+            } else {
+                const { isEst } = computeEstimatedMasterPeak();
+                estBadge.style.display = isEst ? "inline-block" : "none";
+                if ((limiterWidget ? limiterWidget.value : lastMeta?.limiter_mode) === "normalize") {
+                    applyLiveAudioParams();
+                }
+            }
+        }
+        if (data) {
+            drawLaneWaveform(ctx, plotX, plotW, lanes[0], data.minL, data.maxL, data.clipL);
+            if (data.laneCount === 2 && data.minR && data.maxR) {
+                drawLaneWaveform(ctx, plotX, plotW, lanes[1], data.minR, data.maxR, data.clipR);
+            }
+
+            // concat モード時はトラック境界線とラベルを表示
+            if (data.curMode === "concat" && data.segments.length > 1) {
+                ctx.save();
+                ctx.setLineDash([3, 3]);
+                ctx.strokeStyle = WAVE_COLORS.segLine;
+                ctx.lineWidth = 1;
+                ctx.font = '8px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+                ctx.textAlign = "left";
+                ctx.textBaseline = "bottom";
+                for (let s = 0; s < data.segments.length; s++) {
+                    const seg = data.segments[s];
+                    const sx = plotX + (seg.start / data.duration) * plotW;
+                    if (s > 0) {
+                        ctx.beginPath();
+                        ctx.moveTo(Math.round(sx) + 0.5, WAVE_RULER_H);
+                        ctx.lineTo(Math.round(sx) + 0.5, h - WAVE_PAD_BOTTOM);
+                        ctx.stroke();
+                    }
+                    const segW = ((seg.end - seg.start) / data.duration) * plotW;
+                    if (segW >= 26) {
+                        ctx.fillStyle = WAVE_COLORS.segLabel;
+                        ctx.fillText(`CH${seg.slot}`, sx + 3, h - WAVE_PAD_BOTTOM - 2);
+                    }
+                }
+                ctx.restore();
+            }
+        }
+
+        // チャンネルラベル（波形の上に視認しやすく配置）
+        ctx.font = 'bold 8.5px ui-sans-serif, system-ui, -apple-system, sans-serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        for (const lane of lanes) {
+            const labelW = ctx.measureText(lane.label).width;
+            ctx.fillStyle = "rgba(16, 18, 24, 0.72)";
+            ctx.fillRect(plotX + 3, lane.top + 2, labelW + 6, 12);
+            ctx.fillStyle = WAVE_COLORS.textTitle;
+            ctx.fillText(lane.label, plotX + 6, lane.top + 4);
+        }
+
+        ctx.restore();
+        updateWaveEmptyMessage();
+    }
+
+    function drawWaveOverlay(curPos) {
+        if (!waveOverlayCtx || waveWidth <= 0 || waveHeight <= 0) return;
+        waveLastPlayheadSec = curPos;
+
+        const ctx = waveOverlayCtx;
+        const w = waveWidth;
+        const h = waveHeight;
+        const plotX = WAVE_PAD_LEFT;
+        const plotW = Math.max(10, w - WAVE_PAD_LEFT - WAVE_PAD_RIGHT);
+        const dur = totalDuration;
+
+        ctx.save();
+        ctx.setTransform(waveDpr, 0, 0, waveDpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        // ホバー位置ガイド
+        if (waveHoverRatio !== null && !waveSeekDragging && dur > 0 && hasPlayablePreview()) {
+            const hx = plotX + waveHoverRatio * plotW;
+            ctx.strokeStyle = WAVE_COLORS.hoverLine;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(Math.round(hx) + 0.5, WAVE_RULER_H);
+            ctx.lineTo(Math.round(hx) + 0.5, h - WAVE_PAD_BOTTOM);
+            ctx.stroke();
+
+            const hoverText = formatTime(waveHoverRatio * dur);
+            ctx.font = '8.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+            const tw = ctx.measureText(hoverText).width + 8;
+            const bx = Math.max(plotX, Math.min(plotX + plotW - tw, hx - tw / 2));
+            ctx.fillStyle = "rgba(30, 41, 59, 0.92)";
+            ctx.fillRect(bx, 2, tw, WAVE_RULER_H - 4);
+            ctx.fillStyle = "#e2e8f0";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(hoverText, bx + tw / 2, WAVE_RULER_H / 2);
+        }
+
+        // 再生位置ライン（プレイヘッド）
+        if (dur > 0 && hasPlayablePreview()) {
+            const ratio = Math.max(0, Math.min(1, curPos / dur));
+            const px = plotX + ratio * plotW;
+
+            if (px > plotX) {
+                ctx.fillStyle = WAVE_COLORS.playedTint;
+                ctx.fillRect(plotX, WAVE_RULER_H, px - plotX, h - WAVE_RULER_H - WAVE_PAD_BOTTOM);
+            }
+
+            ctx.save();
+            ctx.shadowColor = WAVE_COLORS.playheadGlow;
+            ctx.shadowBlur = 4;
+            ctx.strokeStyle = WAVE_COLORS.playhead;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(px, WAVE_RULER_H - 2);
+            ctx.lineTo(px, h - WAVE_PAD_BOTTOM);
+            ctx.stroke();
+
+            // ルーラー下端の三角マーカー
+            ctx.fillStyle = WAVE_COLORS.playhead;
+            ctx.beginPath();
+            ctx.moveTo(px - 4, WAVE_RULER_H - 6);
+            ctx.lineTo(px + 4, WAVE_RULER_H - 6);
+            ctx.lineTo(px, WAVE_RULER_H);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+
+            // 最大PEAK位置マーカー（探索済みかつ現在の設定と一致する場合のみ表示）
+            const activePeak = getValidCachedMaxPeak();
+            if (activePeak && !activePeak.silent) {
+                const pRatio = Math.max(0, Math.min(1, activePeak.time / dur));
+                const mx = plotX + pRatio * plotW;
+                const mColor =
+                    activePeak.postPeakLin > 1.0 ? WAVE_COLORS.peakMarkerClip : WAVE_COLORS.peakMarker;
+
+                ctx.save();
+                if (Math.abs(mx - px) > 3) {
+                    ctx.setLineDash([2, 3]);
+                    ctx.strokeStyle = mColor;
+                    ctx.globalAlpha = 0.72;
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    ctx.moveTo(mx, WAVE_RULER_H);
+                    ctx.lineTo(mx, h - WAVE_PAD_BOTTOM);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                    ctx.globalAlpha = 1;
+                }
+                // 波形下端に小さな上向き三角マーカー
+                const by = h - WAVE_PAD_BOTTOM;
+                ctx.fillStyle = mColor;
+                ctx.beginPath();
+                ctx.moveTo(mx - 4, by + 1);
+                ctx.lineTo(mx + 4, by + 1);
+                ctx.lineTo(mx, by - 5);
+                ctx.closePath();
+                ctx.fill();
+
+                // ジャンプ直後の一時ラベル（約2.6秒後に自動で消える）
+                if (performance.now() < peakToastUntil) {
+                    const laneLbl =
+                        activePeak.laneCount === 2 ? (activePeak.lane === 1 ? " R" : " L") : "";
+                    const toastText = `MAX ${formatTime(activePeak.time)} · ${formatDb(activePeak.postPeakLin)}${laneLbl}`;
+                    ctx.font = 'bold 8.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+                    const tw = ctx.measureText(toastText).width + 10;
+                    const tx = Math.max(plotX + 2, Math.min(plotX + plotW - tw - 2, mx - tw / 2));
+                    const ty = WAVE_RULER_H + 3;
+                    ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+                    ctx.fillRect(tx, ty, tw, 13);
+                    ctx.strokeStyle = mColor;
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(tx + 0.5, ty + 0.5, tw - 1, 12);
+                    ctx.fillStyle = "#f8fafc";
+                    ctx.textAlign = "center";
+                    ctx.textBaseline = "middle";
+                    ctx.fillText(toastText, tx + tw / 2, ty + 6.5);
+                }
+                ctx.restore();
+            }
+        }
+
+        ctx.restore();
+    }
+
+    function scheduleWaveformRender(exactMode = false) {
+        if (exactMode) {
+            wavePendingExact = true;
+            if (waveSettleTimer !== null) {
+                clearTimeout(waveSettleTimer);
+                waveSettleTimer = null;
+            }
+        } else {
+            if (waveSettleTimer !== null) clearTimeout(waveSettleTimer);
+            waveSettleTimer = setTimeout(() => {
+                waveSettleTimer = null;
+                scheduleWaveformRender(true);
+            }, 140);
+        }
+
+        if (waveRafId !== null) return;
+        waveRafId = requestAnimationFrame(() => {
+            waveRafId = null;
+            const exact = wavePendingExact;
+            wavePendingExact = false;
+            drawWaveformBase(exact);
+            drawWaveOverlay(isPlaying ? waveLastPlayheadSec : playOffset);
+        });
+    }
+
+    // 波形クリック / ドラッグシーク
+    function clientXToWaveRatio(clientX) {
+        const rect = waveWrap.getBoundingClientRect();
+        const plotW = Math.max(1, rect.width - WAVE_PAD_LEFT - WAVE_PAD_RIGHT);
+        return Math.max(0, Math.min(1, (clientX - rect.left - WAVE_PAD_LEFT) / plotW));
+    }
+
+    waveWrap.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        if (!hasPlayablePreview() || totalDuration <= 0) return;
+        e.preventDefault();
+        waveSeekDragging = true;
+        waveWrap.classList.add("is-seeking");
+        waveWrap.setPointerCapture?.(e.pointerId);
+
+        const ratio = clientXToWaveRatio(e.clientX);
+        const target = ratio * totalDuration;
+        playOffset = target;
+        timeText.textContent = `${formatTime(target)} / ${formatTime(totalDuration)}`;
+        drawWaveOverlay(target);
+    });
+    waveWrap.addEventListener("pointermove", (e) => {
+        const ratio = clientXToWaveRatio(e.clientX);
+        if (waveSeekDragging) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (totalDuration <= 0) return;
+            const target = ratio * totalDuration;
+            playOffset = target;
+            timeText.textContent = `${formatTime(target)} / ${formatTime(totalDuration)}`;
+            drawWaveOverlay(target);
+            return;
+        }
+        waveHoverRatio = hasPlayablePreview() && totalDuration > 0 ? ratio : null;
+        drawWaveOverlay(isPlaying ? waveLastPlayheadSec : playOffset);
+    });
+    const endWaveSeek = (e) => {
+        if (!waveSeekDragging) return;
+        waveSeekDragging = false;
+        waveWrap.classList.remove("is-seeking");
+        try {
+            waveWrap.releasePointerCapture?.(e.pointerId);
+        } catch {}
+        const ratio = clientXToWaveRatio(e.clientX);
+        const target = ratio * totalDuration;
+        playOffset = target;
+        timeText.textContent = `${formatTime(target)} / ${formatTime(totalDuration)}`;
+        if (isPlaying) {
+            startPlayback(target);
+        } else {
+            drawWaveOverlay(target);
+        }
+    };
+    waveWrap.addEventListener("pointerup", endWaveSeek);
+    waveWrap.addEventListener("pointercancel", endWaveSeek);
+    waveWrap.addEventListener("pointerleave", () => {
+        waveHoverRatio = null;
+        if (!waveSeekDragging) {
+            drawWaveOverlay(isPlaying ? waveLastPlayheadSec : playOffset);
+        }
+    });
+    waveWrap.addEventListener("mousedown", (e) => e.stopPropagation());
+
+    if (typeof ResizeObserver === "function") {
+        waveResizeObserver = new ResizeObserver(() => {
+            syncWaveformCanvasSize();
+        });
+        waveResizeObserver.observe(waveWrap);
+    }
+
 
     function setMeterVisual(fillEl, holdEl, readoutEl, levelLin, holdLin, updateText) {
         const pct = linearToMeterPercent(levelLin);
@@ -1466,9 +3324,28 @@ function setupMixerPanel(node) {
     }
 
     function computeEstimatedMasterPeak() {
-        if (!lastMeta) return { peakLin: 0.0, isEst: false, preNormPeak: 0.0 };
+        const activePeak = getValidCachedMaxPeak();
+        if (!lastMeta) {
+            if (activePeak) {
+                return {
+                    peakLin: activePeak.postPeakLin,
+                    isEst: false,
+                    preNormPeak: activePeak.rawPeakLin,
+                    isMeasured: true,
+                    activePeak,
+                };
+            }
+            return {
+                peakLin: 0.0,
+                isEst: false,
+                preNormPeak: 0.0,
+                isMeasured: false,
+                activePeak: null,
+            };
+        }
 
         const curMode = modeWidget ? modeWidget.value : lastMeta.mode;
+        const curChMode = chModeWidget ? chModeWidget.value : lastMeta.channel_mode || "auto";
         const curLimiter = limiterWidget ? limiterWidget.value : lastMeta.limiter_mode;
         const masterLin = state.master_muted ? 0.0 : dbToLinear(state.master_gain_db);
 
@@ -1492,12 +3369,21 @@ function setupMixerPanel(node) {
             channelsMatch = false;
         }
 
+        const chModeMatches = !lastMeta.channel_mode || curChMode === lastMeta.channel_mode;
+
         let rawPost = 0.0;
         let isEst = false;
+        let isMeasured = false;
 
-        if (channelsMatch && curMode === lastMeta.mode) {
+        if (channelsMatch && curMode === lastMeta.mode && chModeMatches) {
             rawPost = lastMeta.pre_master_peak_linear * masterLin;
             isEst = false;
+            isMeasured = true;
+        } else if (activePeak) {
+            // EST 点灯中でも波形全サンプル走査の実測値が有効なら、Peak ボタンと同じ値を表示する
+            rawPost = activePeak.rawPeakLin;
+            isEst = curMode !== "concat" || !chModeMatches;
+            isMeasured = true;
         } else if (curMode === "concat") {
             let maxCh = 0.0;
             for (let i = 0; i < MAX_SLOTS; i++) {
@@ -1508,7 +3394,8 @@ function setupMixerPanel(node) {
                 }
             }
             rawPost = maxCh * masterLin;
-            isEst = false;
+            isEst = !chModeMatches;
+            isMeasured = chModeMatches;
         } else {
             let sumCh = 0.0;
             for (let i = 0; i < MAX_SLOTS; i++) {
@@ -1519,10 +3406,11 @@ function setupMixerPanel(node) {
             }
             rawPost = sumCh * masterLin;
             isEst = true;
+            isMeasured = false;
         }
 
         const peakLin = applyLimiterPreview(rawPost, curLimiter);
-        return { peakLin, isEst, preNormPeak: rawPost };
+        return { peakLin, isEst, preNormPeak: rawPost, isMeasured, activePeak };
     }
 
     function syncGainLabels() {
@@ -1584,7 +3472,11 @@ function setupMixerPanel(node) {
             }
         }
 
-        const { peakLin, isEst } = computeEstimatedMasterPeak();
+        updateMasterStaticMeter();
+    }
+
+    function updateMasterStaticMeter() {
+        const { peakLin, isEst, isMeasured, activePeak } = computeEstimatedMasterPeak();
         setMeterVisual(
             masterMeterEls.fill,
             masterMeterEls.hold,
@@ -1594,6 +3486,20 @@ function setupMixerPanel(node) {
             true
         );
         estBadge.style.display = isEst ? "inline-block" : "none";
+
+        if (isEst && isMeasured && activePeak && !activePeak.silent) {
+            const laneLbl =
+                activePeak.laneCount === 2 ? (activePeak.lane === 1 ? "R" : "L") : "Mono";
+            masterPeakReadout.title = `実測ピーク（プレビュー波形合算 / ${formatTime(activePeak.time)} ${laneLbl}）: ${formatDb(peakLin)} — 再実行で出力へ反映`;
+        } else if (isEst && isMeasured && activePeak && activePeak.silent) {
+            masterPeakReadout.title = "実測ピーク（無音） — 再実行で出力へ反映";
+        } else if (isEst) {
+            masterPeakReadout.title = `推定上限（全CH同時ピーク仮定）: ${formatDb(peakLin)} — 操作確定後に実測値へ更新 / 再実行で出力へ反映`;
+        } else if (lastMeta) {
+            masterPeakReadout.title = `前回実行時の実測ピーク: ${formatDb(peakLin)}`;
+        } else {
+            masterPeakReadout.title = "";
+        }
 
         const curMode = modeWidget ? modeWidget.value : lastMeta?.mode || "mix";
         const curLimiter = limiterWidget ? limiterWidget.value : lastMeta?.limiter_mode || "none";
@@ -1620,6 +3526,7 @@ function setupMixerPanel(node) {
             }
         }
         updateTransportUI();
+        scheduleWaveformRender(false);
     }
 
     // ---- Web Audio Engine ----
@@ -1632,28 +3539,110 @@ function setupMixerPanel(node) {
         return audioCtx;
     }
 
-    async function loadPreviewBuffers() {
-        const ctx = ensureAudioContext();
-        const tasks = [];
-        for (let i = 0; i < MAX_SLOTS; i++) {
-            const p = lastChannelPeaks[i];
-            if (!p || !p.connected || !p.preview_file) continue;
-            const key = `${p.preview_subfolder}/${p.preview_file}`;
-            if (bufferCache.has(key)) continue;
-
-            tasks.push(
-                (async () => {
-                    const url = `/view?filename=${encodeURIComponent(p.preview_file)}&subfolder=${encodeURIComponent(p.preview_subfolder || "")}&type=temp`;
-                    const resp = await fetch(url);
-                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-                    const arrBuf = await resp.arrayBuffer();
-                    const decoded = await ctx.decodeAudioData(arrBuf);
-                    bufferCache.set(key, decoded);
-                })()
-            );
+    function getDecodeContext(preferLiveCtx = false) {
+        if (preferLiveCtx || audioCtx) {
+            return ensureAudioContext();
         }
-        if (tasks.length > 0) {
-            await Promise.all(tasks);
+        // 実行直後の自動波形デコードは OfflineAudioContext で行い、自動再生警告を回避する
+        const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+        if (OfflineCtx) {
+            const targetSr = Math.max(
+                8000,
+                Math.min(192000, Math.round(Number(lastMeta?.sample_rate) || 44100))
+            );
+            try {
+                return new OfflineCtx(1, 1, targetSr);
+            } catch {}
+        }
+        return ensureAudioContext();
+    }
+
+    async function loadPreviewBuffers(preferLiveCtx = false) {
+        if (!needsBufferLoad()) return;
+        const myGen = loadGeneration;
+        if (activeLoadPromise && activeLoadGen === myGen) {
+            return activeLoadPromise;
+        }
+
+        const snapshot = lastChannelPeaks.map((p) => (p ? { ...p } : null));
+        const decodeCtx = getDecodeContext(preferLiveCtx);
+
+        const promise = (async () => {
+            const tasks = [];
+            for (let i = 0; i < MAX_SLOTS; i++) {
+                const p = snapshot[i];
+                if (!p || !p.connected || !p.preview_file) continue;
+                const key = `${p.preview_subfolder}/${p.preview_file}`;
+                if (bufferCache.has(key)) continue;
+
+                tasks.push(
+                    (async () => {
+                        const url = `/view?filename=${encodeURIComponent(p.preview_file)}&subfolder=${encodeURIComponent(p.preview_subfolder || "")}&type=temp`;
+                        const resp = await fetch(url);
+                        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                        const arrBuf = await resp.arrayBuffer();
+                        const decoded = await decodeCtx.decodeAudioData(arrBuf);
+                        if (myGen === loadGeneration) {
+                            bufferCache.set(key, decoded);
+                        }
+                    })()
+                );
+            }
+            if (tasks.length > 0) {
+                await Promise.all(tasks);
+            }
+        })();
+
+        activeLoadGen = myGen;
+        activeLoadPromise = promise;
+        try {
+            await promise;
+            if (myGen === loadGeneration) {
+                waveLoadFailed = false;
+            }
+        } finally {
+            if (activeLoadPromise === promise) {
+                activeLoadPromise = null;
+                activeLoadGen = -1;
+            }
+        }
+    }
+
+    async function prefetchWaveformBuffers() {
+        if (!hasPlayablePreview() || !needsBufferLoad()) {
+            scheduleWaveformRender(true);
+            return;
+        }
+        const myGen = loadGeneration;
+        waveLoadFailed = false;
+        updateWaveEmptyMessage();
+        try {
+            await loadPreviewBuffers(false);
+            if (myGen !== loadGeneration) return;
+            totalDuration = computeTimelineDuration();
+            updateTransportUI();
+            scheduleWaveformRender(true);
+        } catch (err) {
+            if (myGen !== loadGeneration) return;
+            console.warn("[MultiAudioMixer8] Waveform prefetch skipped:", err);
+            waveLoadFailed = true;
+            updateWaveEmptyMessage();
+        }
+    }
+
+    function applyMasterChannelMode() {
+        if (!liveMasterSum) return;
+        const chMode = chModeWidget ? chModeWidget.value : lastMeta?.channel_mode || "auto";
+        if (chMode === "mono") {
+            // Web Audio speakers ルールによりステレオ入力を 0.5*(L+R) へダウンミックスし、
+            // モノラル 1ch 信号として後段リミッター・メーター・出力へ送る（L=R 中央定位で再生）
+            liveMasterSum.channelCount = 1;
+            liveMasterSum.channelCountMode = "explicit";
+            liveMasterSum.channelInterpretation = "speakers";
+        } else {
+            liveMasterSum.channelCount = 2;
+            liveMasterSum.channelCountMode = "max";
+            liveMasterSum.channelInterpretation = "speakers";
         }
     }
 
@@ -1661,6 +3650,8 @@ function setupMixerPanel(node) {
         if (!audioCtx || !isPlaying) return;
         const now = audioCtx.currentTime;
         const tau = 0.015;
+
+        applyMasterChannelMode();
 
         for (let i = 0; i < MAX_SLOTS; i++) {
             const gNode = liveChGains[i];
@@ -1711,6 +3702,7 @@ function setupMixerPanel(node) {
         activeSources = [];
         liveChGains = Array(MAX_SLOTS).fill(null);
         liveChAnalysers = Array(MAX_SLOTS).fill(null);
+        liveMasterSum = null;
         liveMasterGain = null;
         liveShaperPreGain = null;
         liveWaveShaper = null;
@@ -1756,8 +3748,10 @@ function setupMixerPanel(node) {
                 return;
             }
 
-            seekSlider.value = String(curPos);
-            timeText.textContent = `${formatTime(curPos)} / ${formatTime(totalDuration)}`;
+            if (!waveSeekDragging) {
+                timeText.textContent = `${formatTime(curPos)} / ${formatTime(totalDuration)}`;
+                drawWaveOverlay(curPos);
+            }
 
             // CH 1..8 ライブメーター更新
             for (let i = 0; i < MAX_SLOTS; i++) {
@@ -1842,12 +3836,14 @@ function setupMixerPanel(node) {
             if (ctx.state === "suspended") {
                 await ctx.resume();
             }
-            if (shouldShowLoading) {
-                await loadPreviewBuffers();
+            if (needsBufferLoad()) {
+                await loadPreviewBuffers(true);
+                scheduleWaveformRender(true);
             }
         } catch (err) {
             console.error("[MultiAudioMixer8] Failed to load preview audio:", err);
             footerLeft.textContent = "プレビュー音声の読み込みに失敗しました（再実行してください）";
+            waveLoadFailed = true;
             isLoadingAudio = false;
             isPlaying = false;
             updateTransportUI();
@@ -1868,8 +3864,9 @@ function setupMixerPanel(node) {
         const now = ctx.currentTime + 0.02;
 
         // マスターバス構築
-        const masterSum = ctx.createGain();
-        masterSum.gain.value = 1.0;
+        liveMasterSum = ctx.createGain();
+        liveMasterSum.gain.value = 1.0;
+        applyMasterChannelMode();
 
         liveMasterGain = ctx.createGain();
         liveMasterGain.gain.value = state.master_muted ? 0.0 : dbToLinear(state.master_gain_db);
@@ -1883,7 +3880,7 @@ function setupMixerPanel(node) {
         liveMasterAnalyser = ctx.createAnalyser();
         liveMasterAnalyser.fftSize = 2048;
 
-        masterSum.connect(liveMasterGain);
+        liveMasterSum.connect(liveMasterGain);
         liveMasterGain.connect(liveShaperPreGain);
         liveShaperPreGain.connect(liveWaveShaper);
         liveWaveShaper.connect(liveMasterAnalyser);
@@ -1913,7 +3910,7 @@ function setupMixerPanel(node) {
 
             scaleGain.connect(faderGain);
             faderGain.connect(analyser);
-            analyser.connect(masterSum);
+            analyser.connect(liveMasterSum);
 
             liveChGains[i] = faderGain;
             liveChAnalysers[i] = analyser;
@@ -1975,6 +3972,7 @@ function setupMixerPanel(node) {
         playStartCtxTime = now;
         applyLiveAudioParams();
         updateTransportUI();
+        drawWaveOverlay(playOffset);
         startMeterLoop();
     }
 
@@ -1991,34 +3989,11 @@ function setupMixerPanel(node) {
         stopPlayback(true);
     });
 
-    let seekDragging = false;
-    seekSlider.addEventListener("pointerdown", () => {
-        seekDragging = true;
+    peakBtn.addEventListener("click", () => {
+        jumpToMasterMaxPeak();
     });
-    seekSlider.addEventListener("input", () => {
-        const val = Number(seekSlider.value) || 0;
-        timeText.textContent = `${formatTime(val)} / ${formatTime(totalDuration)}`;
-        if (!isPlaying) {
-            playOffset = val;
-        }
-    });
-    const finishSeek = () => {
-        if (!seekDragging) return;
-        seekDragging = false;
-        const target = Number(seekSlider.value) || 0;
-        playOffset = target;
-        if (isPlaying) {
-            startPlayback(target);
-        }
-    };
-    seekSlider.addEventListener("pointerup", finishSeek);
-    seekSlider.addEventListener("change", () => {
-        const target = Number(seekSlider.value) || 0;
-        playOffset = target;
-        if (isPlaying && !seekDragging) {
-            startPlayback(target);
-        }
-    });
+
+    // シーク操作は波形キャンバス (waveWrap) に統合済み
 
     node.__mam8 = {
         syncFromWidget() {
@@ -2026,11 +4001,13 @@ function setupMixerPanel(node) {
             syncUI();
             applyLiveAudioParams();
             scheduleFitNodeSize(false);
+            scheduleWaveformRender(true);
         },
         updateLinks() {
             updateStripStates();
             if (!isPlaying) updateStaticMeters();
             scheduleFitNodeSize(false);
+            scheduleWaveformRender(true);
         },
         clampSize(size) {
             if (!size) return;
@@ -2044,7 +4021,11 @@ function setupMixerPanel(node) {
             } else {
                 playOffset = 0.0;
             }
+            loadGeneration++;
             bufferCache.clear();
+            cachedMaxPeak = null;
+            peakToastUntil = 0;
+            waveLoadFailed = false;
             if (Array.isArray(output?.channel_peaks)) {
                 lastChannelPeaks = output.channel_peaks;
             }
@@ -2053,10 +4034,34 @@ function setupMixerPanel(node) {
             }
             syncUI();
             scheduleFitNodeSize(false);
+            prefetchWaveformBuffers();
         },
         cleanup() {
             stopPlayback(true);
+            loadGeneration++;
             bufferCache.clear();
+            cachedMaxPeak = null;
+            peakToastUntil = 0;
+            if (peakFlashTimer !== null) {
+                clearTimeout(peakFlashTimer);
+                peakFlashTimer = null;
+            }
+            if (peakToastTimer !== null) {
+                clearTimeout(peakToastTimer);
+                peakToastTimer = null;
+            }
+            if (waveRafId !== null) {
+                cancelAnimationFrame(waveRafId);
+                waveRafId = null;
+            }
+            if (waveSettleTimer !== null) {
+                clearTimeout(waveSettleTimer);
+                waveSettleTimer = null;
+            }
+            if (waveResizeObserver) {
+                waveResizeObserver.disconnect();
+                waveResizeObserver = null;
+            }
             if (audioCtx) {
                 audioCtx.close().catch(() => {});
                 audioCtx = null;
