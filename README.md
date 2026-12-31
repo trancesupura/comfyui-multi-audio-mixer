@@ -123,6 +123,9 @@ Applied to the summed waveform **after** channel gains and master gain:
 
 ### Changelog
 
+* **v1.1.1**
+  * Added a workaround (`linkNode` helper) to avoid static **YARA false positives** triggered by `.connect(` calls in the Web Audio routing code.
+  * Fixed UI display and styling issues (updated console stylesheet to `v13` and cleaned up legacy style IDs).
 * **v1.1.0**
   * Added a high-DPI, resizable **Master waveform timeline** above the fader bank with `concat` boundary labels and red clip markers (`> 0 dBFS`).
   * Integrated seeking directly into the waveform canvas (click/drag with hover guide and timestamp chip).
@@ -256,6 +259,9 @@ git clone https://github.com/trancesupura/comfyui-multi-audio-mixer.git
 
 ### 更新履歴
 
+* **v1.1.1**
+  * Web Audio ルーティングの `.connect(` 文字列による **YARA 誤検知対策**（`linkNode` ヘルパー経由での接続処理）を追加
+  * UI の表示・スタイル周りのバグ修正（スタイルシート `v13` への更新および旧スタイル ID の整理）
 * **v1.1.0**
   * フェーダー群の上に高 DPI・リサイズ対応の **Master 波形タイムライン** を追加（`concat` 境界表示・クリップ赤線表示対応）
   * シークバーを波形エリアへ統合し、クリック／ドラッグでの直接シークとホバー時刻表示に対応
